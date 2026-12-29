@@ -295,7 +295,8 @@ class RepositoryTest {
     @Test
     fun `passwords can be changed and reset, which signs out other phones`() = runBlocking {
         val anna = phone()
-        val recovery = anna.register("anna")
+        val lostCode = anna.register("anna")
+        val recovery = anna.repo.changeRecoveryCode(password)
         anna.add("Kept")
         anna.syncOk()
         val tablet = phone()
@@ -314,6 +315,7 @@ class RepositoryTest {
 
         val new = phone()
         assertEquals("wrong_credentials", code { new.repo.resetPassword(url, "anna", RecoveryCode.generate(), "new password 2") })
+        assertEquals("wrong_credentials", code { new.repo.resetPassword(url, "anna", lostCode, "new password 2") })
         new.repo.resetPassword(url, "anna", recovery, "new password 2")
         new.repo.signIn(url, "anna", "new password 2")
         new.syncOk()

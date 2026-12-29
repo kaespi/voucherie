@@ -287,14 +287,13 @@ class Repository(
         val wrappedVaultKey = locked { vaults.getValue(local.privateVaultId).record.wrappedKey }
         val accountKey = local.accountKey.unb64()
         val recoveryCode = RecoveryCode.generate()
-        val recovery = PasswordKeys.fromRecoveryCode(recoveryCode)
+        val recovery = newRecovery(name, recoveryCode, accountKey)
         val credentials = newCredentials(name, password, accountKey)
         val answer = api.call("register", RegisterAnswer.serializer()) {
             put("code", registrationCode.trim())
             put("username", name)
             credentials()
-            put("recoveryAuthKey", recovery.auth.b64())
-            put("accountKeyRec", Crypto.encrypt(recovery.wrap, accountKey, "account-key|recovery|$name").b64())
+            recovery()
             put("publicKey", local.publicKey.b64())
             put("wrappedPrivateKey", Crypto.encrypt(accountKey, local.privateKey.unb64(), "private-key").b64())
             put("vaultId", local.privateVaultId)
@@ -374,6 +373,20 @@ class Repository(
         Unit
     }
 
+    /** Creates a new recovery code, to be shown to the user, and invalidates the old one. */
+    suspend fun changeRecoveryCode(password: String): String = network {
+        val account = locked { account }
+        val api = api(account)
+        val keys = passwordKeys(api, account.username!!, password)
+        val code = RecoveryCode.generate()
+        val recovery = newRecovery(account.username, code, account.accountKey.unb64())
+        api.call("changeRecovery") {
+            put("authKey", keys.auth.b64())
+            recovery()
+        }
+        code
+    }
+
     /** Removes everything from this phone. The account and its coupons stay on the server. */
     suspend fun signOut() = network {
         val account = locked { account }
@@ -406,6 +419,14 @@ class Repository(
             put("kdf", KdfParams.DEFAULT.toString())
             put("authKey", keys.auth.b64())
             put("accountKeyPw", Crypto.encrypt(keys.wrap, accountKey, "account-key|password|$username").b64())
+        }
+    }
+
+    private fun newRecovery(username: String, code: String, accountKey: ByteArray): JsonObjectBuilder.() -> Unit {
+        val keys = PasswordKeys.fromRecoveryCode(code)
+        return {
+            put("recoveryAuthKey", keys.auth.b64())
+            put("accountKeyRec", Crypto.encrypt(keys.wrap, accountKey, "account-key|recovery|$username").b64())
         }
     }
 

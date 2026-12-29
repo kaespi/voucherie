@@ -26,4 +26,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "voucherie"
-include(":core")
+include(":core", ":app")

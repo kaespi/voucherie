@@ -27,7 +27,7 @@ final class Api
     private const MAX_KEY = 500;
 
     private const PUBLIC_ACTIONS = ['info', 'prelogin', 'register', 'login', 'recover', 'resetPassword'];
-    private const USER_ACTIONS = ['logout', 'changePassword', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
+    private const USER_ACTIONS = ['logout', 'changePassword', 'changeRecovery', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
         'getImage', 'createGroup', 'renameGroup', 'deleteGroup', 'lookupUser', 'invite', 'acceptInvite', 'removeMember'];
 
     private array $in = [];
@@ -136,6 +136,17 @@ final class Api
         $this->in['username'] = $this->user['username'];
         $this->verifySecret('auth_hash', 'oldAuthKey');
         $this->storePassword((int)$this->user['id'], $this->tokenHash);
+        return [];
+    }
+
+    /** Replaces a lost recovery code; the old one stops working. */
+    private function changeRecovery(): array
+    {
+        $this->in['username'] = $this->user['username'];
+        $this->verifySecret('auth_hash', 'authKey');
+        $this->db->run('UPDATE users SET recovery_hash = ?, account_key_rec = ? WHERE id = ?', [
+            password_hash($this->b64('recoveryAuthKey', 64), PASSWORD_DEFAULT), $this->b64('accountKeyRec', self::MAX_KEY), $this->user['id'],
+        ]);
         return [];
     }
 
