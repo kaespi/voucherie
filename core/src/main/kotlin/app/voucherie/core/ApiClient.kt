@@ -21,7 +21,7 @@ class InvalidServerAddress : Exception("Not a valid https address")
 @Serializable internal data class RegisterAnswer(val userId: Long, val token: String)
 @Serializable internal data class LoginAnswer(val token: String, val userId: Long, val wrappedPrivateKey: String, val accountKeyPw: String)
 @Serializable internal data class RecoverAnswer(val accountKeyRec: String)
-@Serializable internal data class ImageAnswer(val data: String)
+@Serializable internal data class FileAnswer(val data: String)
 @Serializable internal data class UserAnswer(val userId: Long, val username: String, val publicKey: String)
 
 @Serializable

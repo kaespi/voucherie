@@ -1,6 +1,6 @@
 # Requirements
 
-The requirements initially specified for Voucherie are listed below. "Shall" denotes a mandatory requirement.
+The requirements specified for Voucherie are listed below. Requirements added later are marked as such. "Shall" denotes a mandatory requirement.
 
 ## 1. Purpose
 
@@ -29,14 +29,21 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | P-2 | The picture shall be cropped to the desired area. |
 | P-3 | The picture shall be slightly adjustable (image optimisation) and stored with the coupon. |
 
-### 2.3 Code display
+### 2.3 Documents (added later)
+
+| ID | Requirement |
+|---|---|
+| F-1 | A file, such as an image, a PDF or another document, shall be attachable to a coupon, in addition to photographs. |
+| F-2 | One document per coupon shall be sufficient for the time being. |
+
+### 2.4 Code display
 
 | ID | Requirement |
 |---|---|
 | D-1 | The screen shall be set to full brightness while a code or image is displayed. |
 | D-2 | The displayed image shall be resizable to suit the code reader. |
 
-### 2.4 Overview
+### 2.5 Overview
 
 | ID | Requirement |
 |---|---|
@@ -45,14 +52,14 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | O-3 | Titles and descriptions shall be searchable; all texts shall be searched by default. |
 | O-4 | Sorting by name, amount and expiration date shall be supported. |
 
-### 2.5 Notifications
+### 2.6 Notifications
 
 | ID | Requirement |
 |---|---|
 | N-1 | A notification shall be posted two weeks before expiration, and another two days before. |
 | N-2 | The notification times shall be customisable. |
 
-### 2.6 Sharing
+### 2.7 Sharing
 
 | ID | Requirement |
 |---|---|

@@ -3,9 +3,15 @@ package app.voucherie
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -16,6 +22,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +31,8 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -31,6 +40,7 @@ import androidx.lifecycle.ViewModelProvider
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
 import app.voucherie.core.CouponData
+import app.voucherie.core.MAX_DOCUMENT_BYTES
 import app.voucherie.ui.Grab
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -42,9 +52,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
@@ -224,6 +236,91 @@ class AppTest {
         waitFor("Voucherie is locked")
         ui.runOnUiThread { model.locked = false }
         waitFor("This picture cannot be opened")
+    }
+
+    private fun attach(name: String, type: String, content: ByteArray) {
+        val button = if (model.form?.run { newDocument ?: document } == null) "Add PDF, picture or other file" else "Replace document"
+        ui.onNodeWithText(button).performScrollTo().performClick()
+        val request = shadowOf(ui.activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
+        files.contents["/$name"] = type to content
+        ui.runOnUiThread { shadowOf(ui.activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(Uri.parse("content://files/$name"))) }
+        waitUntilDone()
+    }
+
+    private val files = object : ContentProvider() {
+        val contents = mutableMapOf<String, Pair<String, ByteArray>>()
+        override fun onCreate() = true
+        override fun getType(uri: Uri) = contents.getValue(uri.path!!).first
+        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
+            MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(uri.lastPathSegment)) }
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            val file = File.createTempFile("content", null).apply { writeBytes(contents.getValue(uri.path!!).second); deleteOnExit() }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        override fun insert(uri: Uri, values: ContentValues?) = null
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    }.also {
+        it.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "files"; exported = true })
+        ShadowContentResolver.registerProviderInternal("files", it)
+    }
+
+    @Test
+    fun `a document is attached, shown, replaced and removed`() {
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Hotel Post")
+        // Its code is recognised, just as in a photo.
+        val matrix = Codes.draw("HOTEL-77", CodeFormat.QR_CODE)!!
+        val picture = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            for (y in 0 until 400) for (x in 0 until 400) if (matrix[x * matrix.width / 400, y * matrix.height / 400]) setPixel(x + 100, y + 100, android.graphics.Color.BLACK)
+        }
+        val png = java.io.ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        attach("voucher.png", "image/png", png)
+        assertEquals("HOTEL-77", model.form!!.code)
+        ui.onNodeWithText("voucher.png").performScrollTo()
+        ui.screenshot("16-document-edit")
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("voucher.png").performScrollTo()
+        ui.screenshot("17-document-detail")
+        ui.onNodeWithText("voucher.png").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("voucher.png").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL, ui.activity.window.attributes.screenBrightness, 0f)
+        ui.onNodeWithContentDescription("voucher.png").performTouchInput { pinch(center, center + Offset(-50f, 0f), center, center + Offset(150f, 0f)) }
+        ui.screenshot("18-document")
+        tapIcon("Back")
+
+        // Something the app cannot show can be opened elsewhere, but only after a warning.
+        tapIcon("Edit")
+        attach("terms.docx", "application/msword", "Dear guest".toByteArray())
+        assertEquals("a recognised code is not replaced", "HOTEL-77", model.form!!.code)
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("terms.docx").performScrollTo().performClick()
+        waitFor("cannot show this file")
+        shadowOf(ui.activity).clearNextStartedActivities()
+        tapIcon("Open in another app")
+        assertEquals(null, shadowOf(ui.activity).nextStartedActivity)
+        tap("Open")
+        val intent = shadowOf(ui.activity).nextStartedActivity
+        assertEquals("application/msword", intent.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+        ui.activity.contentResolver.query(intent.data!!, null, null, null, null)!!.use {
+            it.moveToFirst()
+            assertEquals("terms.docx" to 10, it.getString(0) to it.getInt(1))
+        }
+        tapIcon("Back")
+
+        tapIcon("Edit")
+        attach("huge.pdf", "application/pdf", ByteArray(MAX_DOCUMENT_BYTES + 1))
+        waitFor("This file is too large")
+        ui.onNodeWithContentDescription("Remove document").performScrollTo().performClick()
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("terms.docx").assertDoesNotExist()
+        assertEquals(null, repository.state.value.coupons.single().data.document)
     }
 
     @Test

@@ -42,10 +42,12 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 
 ## Security rules
 
-- Coupon contents, pictures, folder names and group names must never reach the server, logs or notifications on the
+- Coupon contents, pictures, documents, folder names and group names must never reach the server, logs or notifications on the
   lock screen in readable form.
 - Encryption is implemented in `Crypto.kt` only. The context strings bound to each ciphertext (for example
   `item|vault|id|revision`) must not be changed, as existing data would become unreadable.
+- Decrypted documents are kept in memory only (`Documents.descriptor`) and must not be written to disk. They are passed to
+  other apps only after confirmation by the user.
 - Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
   blocked in the app itself.
 - `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
@@ -64,8 +66,10 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 - **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices. Status 401
   must not be returned, as it breaks the Java HTTP client; 403 is used. New error codes are to be mapped in
   `MainViewModel.errorText`.
-- **Schema and format changes:** no migrations exist yet, neither in `Db.php` nor in `SqliteStore`. They must be written
-  with the first schema change. Unknown coupon fields are dropped when a coupon is edited by an older app version.
+- **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous
+  requests. No migration exists yet in `SqliteStore`.
+- **Format changes:** unknown coupon fields are dropped when a coupon is edited by an older app version. The measures taken
+  for `document` (`update_app` in `Api.php`, `@EncodeDefault` in `Coupon.kt`) serve as an example.
 - **`androidx.fragment`:** the explicit dependency must be retained. The version supplied by `biometric` causes crashes
   when pictures are chosen or permissions are requested.
 - **App lock:** the current screen is replaced when the app locks. Work that must continue is to be started with
@@ -77,4 +81,5 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 
 - Kotlin official code style; comments explain reasons rather than mechanics.
 - Texts shown to users are kept in `strings.xml` and written in plain English.
+- Commits are authored by `Kaspar Giger <kg@kgmw.ch>`; co-author entries are permitted.
 - Bug fixes are accompanied by a regression test where feasible.

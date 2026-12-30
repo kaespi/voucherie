@@ -2,7 +2,7 @@ package app.voucherie.core
 
 import kotlinx.serialization.Serializable
 
-/** What a phone keeps on disk. Coupon contents and images are only ever handed over encrypted. */
+/** What a phone keeps on disk. Coupon contents, images and documents are only ever handed over encrypted. */
 interface LocalStore {
     fun loadItems(): List<ItemRecord>
     fun putItem(item: ItemRecord)
@@ -14,10 +14,11 @@ interface LocalStore {
     /** All changes made in [block] are saved together or not at all. */
     fun <T> transaction(block: () -> T): T
 
-    fun readImage(imageId: String): ByteArray?
-    fun writeImage(imageId: String, encrypted: ByteArray)
-    fun deleteImage(imageId: String)
-    fun imageIds(): Set<String>
+    /** Images and documents. */
+    fun readFile(fileId: String): ByteArray?
+    fun writeFile(fileId: String, encrypted: ByteArray)
+    fun deleteFile(fileId: String)
+    fun fileIds(): Set<String>
 }
 
 /** Encrypts the account secrets for storage on this phone (Android Keystore in the app). */

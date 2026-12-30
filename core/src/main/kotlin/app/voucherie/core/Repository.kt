@@ -12,6 +12,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
@@ -76,6 +77,10 @@ class Repository(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private class Entry(val record: ItemRecord, val data: CouponData, val base: CouponData?)
+    private enum class FileKind(val action: String, val idField: String, val context: String, val of: (CouponData) -> String?) {
+        IMAGE("getImage", "imageId", "image", CouponData::imageId),
+        DOCUMENT("getDocument", "documentId", "document", { it.document?.id }),
+    }
     private class Vault(val record: VaultRecord, val key: ByteArray, val name: String)
 
     private val lock = Mutex()
@@ -135,7 +140,7 @@ class Repository(
     /** A new, empty, offline account. */
     private fun startFresh() {
         store.loadItems().forEach { store.removeItem(it.id) }
-        store.imageIds().forEach(store::deleteImage)
+        store.fileIds().forEach(store::deleteFile)
         store.putValue(KEY_TRUSTED, null)
         entries.clear()
         invites = emptyList()
@@ -176,24 +181,31 @@ class Repository(
      *
      * @param newImage unencrypted image that replaces the current one. Without it, [data]'s imageId
      *   decides whether the existing image is kept (unchanged) or dropped (null).
+     * @param newDocument likewise for the document
      * @return the coupon's id, which changes when it is moved
      */
-    suspend fun save(id: String?, vaultId: String, data: CouponData, newImage: ByteArray? = null): String {
-        // An image that has not been downloaded yet must be here before the coupon can move away from it.
+    suspend fun save(id: String?, vaultId: String, data: CouponData, newImage: ByteArray? = null, newDocument: NewDocument? = null): String {
+        // Files that have not been downloaded yet must be here before the coupon can move away from them.
         val old = id?.let { locked { entries[it] } }
         val moving = old != null && old.record.vaultId != vaultId
         val image = newImage ?: if (moving && data.imageId != null) image(old.record.id) ?: throw IOException("Image not available") else null
+        val document = newDocument?.bytes
+            ?: if (moving && data.document != null) document(old.record.id) ?: throw IOException("Document not available") else null
         return locked {
             val current = id?.let { entries[it] }
             val targetId = if (current == null || moving) Crypto.newId() else current.record.id
-            val withImage = data.copy(imageId = if (image != null) storeImage(vaultId, targetId, image) else data.imageId)
+            val info = newDocument?.let { Document("", it.name, it.type, it.bytes.size) } ?: data.document
+            val complete = data.copy(
+                imageId = if (image != null) storeFile(FileKind.IMAGE, vaultId, targetId, image) else data.imageId,
+                document = if (document != null) info?.copy(id = storeFile(FileKind.DOCUMENT, vaultId, targetId, document)) else info,
+            )
             if (current != null && !moving) {
-                edit(current) { withImage }
+                edit(current) { complete }
             } else {
-                insert(ItemRecord(targetId, vaultId, draft = encryptDraft(vaultId, targetId, withImage)))
+                insert(ItemRecord(targetId, vaultId, draft = encryptDraft(vaultId, targetId, complete)))
                 if (current != null) markDeleted(current, after = targetId)
             }
-            cleanImages()
+            cleanFiles()
             targetId
         }
     }
@@ -205,17 +217,22 @@ class Repository(
 
     suspend fun delete(id: String) = locked {
         entries[id]?.let { markDeleted(it, after = null) }
-        cleanImages()
+        cleanFiles()
     }
 
     /** The decrypted image of a coupon, downloading it if necessary. Null if there is none or we are offline. */
-    suspend fun image(id: String): ByteArray? = withContext(io) {
-        val (record, imageId) = locked { entries[id]?.let { it.record to it.data.imageId } } ?: return@withContext null
-        if (imageId == null) return@withContext null
-        val encrypted = store.readImage(imageId) ?: downloadImage(record, imageId) ?: return@withContext null
+    suspend fun image(id: String): ByteArray? = file(id, FileKind.IMAGE)
+
+    /** The same for the attached document. */
+    suspend fun document(id: String): ByteArray? = file(id, FileKind.DOCUMENT)
+
+    private suspend fun file(id: String, kind: FileKind): ByteArray? = withContext(io) {
+        val (record, fileId) = locked { entries[id]?.let { it.record to kind.of(it.data) } } ?: return@withContext null
+        if (fileId == null) return@withContext null
+        val encrypted = store.readFile(fileId) ?: download(record, kind, fileId) ?: return@withContext null
         val key = locked { vaults[record.vaultId]?.key } ?: return@withContext null
         try {
-            Crypto.decrypt(key, encrypted, imageContext(record.vaultId, id, imageId))
+            Crypto.decrypt(key, encrypted, fileContext(kind, record.vaultId, id, fileId))
         } catch (_: GeneralSecurityException) {
             null
         }
@@ -243,16 +260,18 @@ class Repository(
         if (account.username == null) remove(entry.record.id) else insert(entry.record.copy(delete = true, deleteAfter = after))
     }
 
-    private fun storeImage(vaultId: String, itemId: String, image: ByteArray): String {
-        val imageId = Crypto.newId()
-        store.writeImage(imageId, Crypto.encrypt(vaults.getValue(vaultId).key, image, imageContext(vaultId, itemId, imageId)))
-        return imageId
+    private fun storeFile(kind: FileKind, vaultId: String, itemId: String, content: ByteArray): String {
+        val fileId = Crypto.newId()
+        store.writeFile(fileId, Crypto.encrypt(vaults.getValue(vaultId).key, content, fileContext(kind, vaultId, itemId, fileId)))
+        return fileId
     }
 
-    private fun cleanImages() {
-        // Images of coupons being moved stay until the move has reached the server.
-        val used = entries.values.flatMapTo(mutableSetOf()) { listOfNotNull(it.data.imageId, it.base?.imageId) }
-        (store.imageIds() - used).forEach(store::deleteImage)
+    private fun cleanFiles() {
+        // Files of coupons being moved stay until the move has reached the server.
+        val used = entries.values.flatMapTo(mutableSetOf()) { entry ->
+            FileKind.entries.flatMap { kind -> listOfNotNull(kind.of(entry.data), entry.base?.let(kind.of)) }
+        }
+        (store.fileIds() - used).forEach(store::deleteFile)
     }
 
     // ---- folders ---------------------------------------------------------------------------
@@ -326,17 +345,20 @@ class Repository(
         val privateVault = remote.vaults.single { it.kind == "private" }
 
         val existing = locked { entries.values.filterNot { it.record.delete }.map { it.record.id to it.data } }
-            .map { (id, data) -> data to image(id) }
+            .map { (id, data) -> Triple(data, image(id), document(id)) }
         locked {
             val folders = ownFolders
             startFresh()
             saveAccount(Account(accountKey.b64(), privateKey.b64(), privateVault.id, url, name, answer.userId, answer.token))
             saveFolders(folders)
             applyRemote(remote)
-            for ((data, image) in existing) {
+            for ((data, image, document) in existing) {
                 val id = Crypto.newId()
-                val imageId = image?.let { storeImage(privateVault.id, id, it) }
-                insert(ItemRecord(id, privateVault.id, draft = encryptDraft(privateVault.id, id, data.copy(imageId = imageId))))
+                val copy = data.copy(
+                    imageId = image?.let { storeFile(FileKind.IMAGE, privateVault.id, id, it) },
+                    document = document?.let { data.document?.copy(id = storeFile(FileKind.DOCUMENT, privateVault.id, id, it)) },
+                )
+                insert(ItemRecord(id, privateVault.id, draft = encryptDraft(privateVault.id, id, copy)))
             }
         }
     }
@@ -552,12 +574,14 @@ class Repository(
         pull(api)
         for (id in locked { entries.values.filter { it.record.draft != null && !it.record.delete }.map { it.record.id } }) upload(api, id)
         for (id in locked { entries.values.filter { it.record.delete }.map { it.record.id } }) uploadDeletion(api, id)
-        // Fetch all images now, so that they are there when standing in a shop without reception.
+        // Fetch all files now, so that they are there when standing in a shop without reception.
         val missing = locked {
-            val present = store.imageIds()
-            entries.values.filter { !it.record.delete && it.data.imageId != null && it.data.imageId !in present }.map { it.record to it.data.imageId!! }
+            val present = store.fileIds()
+            entries.values.filter { !it.record.delete }.flatMap { entry ->
+                FileKind.entries.mapNotNull { kind -> kind.of(entry.data)?.takeIf { it !in present }?.let { Triple(entry.record, kind, it) } }
+            }
         }
-        missing.forEach { (record, imageId) -> downloadImage(record, imageId, api) }
+        missing.forEach { (record, kind, fileId) -> download(record, kind, fileId, api) }
     }
 
     private suspend fun pull(api: ApiClient) {
@@ -581,19 +605,20 @@ class Repository(
             answer.vaults.map { VaultRecord(it.id, it.kind == "private", it.owned, it.wrappedKey, it.nameBlob, it.seq, it.members) },
         )
         answer.items.forEach(::applyRemoteItem)
-        cleanImages()
+        cleanFiles()
     }
 
     private fun rescue(entry: Entry) {
         val target = account.privateVaultId
         val id = Crypto.newId()
         val old = entry.record
-        val imageId = entry.data.imageId?.let { imageId ->
-            store.readImage(imageId)?.let {
-                storeImage(target, id, Crypto.decrypt(vaults.getValue(old.vaultId).key, it, imageContext(old.vaultId, old.id, imageId)))
+        fun copy(kind: FileKind) = kind.of(entry.data)?.let { fileId ->
+            store.readFile(fileId)?.let {
+                storeFile(kind, target, id, Crypto.decrypt(vaults.getValue(old.vaultId).key, it, fileContext(kind, old.vaultId, old.id, fileId)))
             }
         }
-        insert(ItemRecord(id, target, draft = encryptDraft(target, id, entry.data.copy(imageId = imageId))))
+        val data = entry.data.copy(imageId = copy(FileKind.IMAGE), document = copy(FileKind.DOCUMENT)?.let { entry.data.document?.copy(id = it) })
+        insert(ItemRecord(id, target, draft = encryptDraft(target, id, data)))
         entries.values.filter { it.record.deleteAfter == old.id }.forEach { insert(it.record.copy(deleteAfter = id)) }
     }
 
@@ -621,7 +646,9 @@ class Repository(
     }
 
     private suspend fun upload(api: ApiClient, id: String) {
-        repeat(4) {
+        var sentDocument: String? = null
+        var documentMissing = false
+        repeat(6) {
             val entry = locked { entries[id] } ?: return
             val record = entry.record
             if (record.draft == null || record.delete) return
@@ -629,7 +656,17 @@ class Repository(
             val key = locked { vaults[record.vaultId]?.key } ?: return
             val blob = Crypto.encrypt(key, encodeCoupon(entry.data), itemContext(record.vaultId, id, rev)).b64()
             val imageId = entry.data.imageId
+            val documentId = entry.data.document?.id
             try {
+                if (documentId != null && documentId != sentDocument && (documentMissing || documentId != entry.base?.document?.id)) {
+                    api.call("putDocument") {
+                        put("vaultId", record.vaultId)
+                        put("id", id)
+                        put("documentId", documentId)
+                        put("data", (store.readFile(documentId) ?: throw IOException("Document file missing")).b64())
+                    }
+                    sentDocument = documentId
+                }
                 api.call("putItem") {
                     put("vaultId", record.vaultId)
                     put("id", id)
@@ -637,15 +674,16 @@ class Repository(
                     put("blob", blob)
                     if (imageId != null) put("imageId", imageId)
                     if (imageId != null && imageId != entry.base?.imageId) {
-                        put("image", (store.readImage(imageId) ?: throw IOException("Image file missing")).b64())
+                        put("image", (store.readFile(imageId) ?: throw IOException("Image file missing")).b64())
                     }
+                    put("documentId", documentId) // also if null, which tells the server that this version knows documents
                 }
                 locked {
                     entries[id]?.let { now ->
                         // The user may have edited again while the upload was running; that stays a draft.
                         val draft = now.record.draft.takeIf { it != record.draft }
                         insert(now.record.copy(baseRev = rev, baseBlob = blob, draft = draft))
-                        cleanImages()
+                        cleanFiles()
                     }
                 }
                 return
@@ -660,7 +698,12 @@ class Repository(
                             entries[id]?.let { insert(it.record.copy(baseRev = 0, baseBlob = null)) }
                         }
                     }
-                    "item_deleted" -> return locked { remove(id); cleanImages() }
+                    // Someone else attached a document in the same moment, and only one can be waiting.
+                    "document_missing" -> {
+                        documentMissing = true
+                        sentDocument = null
+                    }
+                    "item_deleted" -> return locked { remove(id); cleanFiles() }
                     "forbidden" -> return // no longer in that group; the next pull cleans up
                     else -> throw e
                 }
@@ -681,21 +724,21 @@ class Repository(
         } catch (e: ApiException) {
             if (e.code != "forbidden") throw e // no longer in that group, so nothing left to delete
         }
-        locked { remove(id); cleanImages() }
+        locked { remove(id); cleanFiles() }
     }
 
-    private suspend fun downloadImage(record: ItemRecord, imageId: String, client: ApiClient? = null): ByteArray? = withContext(io) {
+    private suspend fun download(record: ItemRecord, kind: FileKind, fileId: String, client: ApiClient? = null): ByteArray? = withContext(io) {
         val account = locked { account }
         if (client == null && (account.token == null || account.signedOut)) return@withContext null
         try {
-            val data = (client ?: api(account)).call("getImage", ImageAnswer.serializer()) {
+            val data = (client ?: api(account)).call(kind.action, FileAnswer.serializer()) {
                 put("id", record.id)
-                put("imageId", imageId)
+                put(kind.idField, fileId)
             }.data.unb64()
             // Never store something we could not show later.
             val key = locked { vaults[record.vaultId]?.key } ?: return@withContext null
-            Crypto.decrypt(key, data, imageContext(record.vaultId, record.id, imageId))
-            locked { store.writeImage(imageId, data) }
+            Crypto.decrypt(key, data, fileContext(kind, record.vaultId, record.id, fileId))
+            locked { store.writeFile(fileId, data) }
             data
         } catch (e: ApiException) {
             if (client != null && e.code != "not_found") throw e else null
@@ -754,7 +797,12 @@ class Repository(
     private fun decode(record: ItemRecord): Entry? = try {
         val key = vaults.getValue(record.vaultId).key
         val base = record.baseBlob?.let { decodeCoupon(Crypto.decrypt(key, it.unb64(), itemContext(record.vaultId, record.id, record.baseRev))) }
-        val draft = record.draft?.let { decodeCoupon(Crypto.decrypt(key, it.unb64(), draftContext(record.vaultId, record.id))) }
+        val draft = record.draft?.let {
+            val bytes = Crypto.decrypt(key, it.unb64(), draftContext(record.vaultId, record.id))
+            // Edited by version 1.0, which lost the document without the user knowing.
+            val knowsDocuments = "document" in json.parseToJsonElement(bytes.decodeToString()).jsonObject
+            decodeCoupon(bytes).let { data -> if (knowsDocuments) data else data.copy(document = base?.document) }
+        }
         Entry(record, draft ?: base ?: throw GeneralSecurityException("Empty coupon"), base)
     } catch (_: GeneralSecurityException) {
         null
@@ -773,7 +821,7 @@ class Repository(
     // The revision is part of the context, so the server cannot present an old version as the latest.
     private fun itemContext(vaultId: String, id: String, rev: Int) = "item|$vaultId|$id|$rev"
     private fun draftContext(vaultId: String, id: String) = "draft|$vaultId|$id"
-    private fun imageContext(vaultId: String, id: String, imageId: String) = "image|$vaultId|$id|$imageId"
+    private fun fileContext(kind: FileKind, vaultId: String, id: String, fileId: String) = "${kind.context}|$vaultId|$id|$fileId"
 
     private companion object {
         const val KEY_ACCOUNT = "account"

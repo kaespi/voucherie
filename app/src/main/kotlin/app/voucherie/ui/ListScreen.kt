@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -253,6 +254,8 @@ private fun CouponCard(coupon: Coupon, groupName: String?, onClick: () -> Unit) 
                     data.currency?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = muted) }
                 } else if (data.code.isNotEmpty() || data.imageId != null) {
                     Icon(Icons.Outlined.QrCode2, null, tint = MaterialTheme.colorScheme.outlineVariant)
+                } else if (data.document != null) {
+                    Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }

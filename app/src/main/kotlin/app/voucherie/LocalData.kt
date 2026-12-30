@@ -30,7 +30,8 @@ import javax.crypto.spec.GCMParameterSpec
 class SqliteStore(context: Context) :
     SQLiteOpenHelper(context, File(context.noBackupFilesDir, "voucherie.db").path, null, 1), LocalStore {
 
-    private val images = File(context.noBackupFilesDir, "images").apply { mkdirs() }
+    /** Images, and since version 1.1 also documents. */
+    private val files = File(context.noBackupFilesDir, "images").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -69,20 +70,20 @@ class SqliteStore(context: Context) :
         }
     }
 
-    override fun readImage(imageId: String): ByteArray? = File(images, imageId).takeIf(File::exists)?.readBytes()
+    override fun readFile(fileId: String): ByteArray? = File(files, fileId).takeIf(File::exists)?.readBytes()
 
-    override fun writeImage(imageId: String, encrypted: ByteArray) {
-        // Write next to it and rename, so that a crash never leaves half an image under the real name.
-        val temp = File(images, "$imageId.tmp")
+    override fun writeFile(fileId: String, encrypted: ByteArray) {
+        // Write next to it and rename, so that a crash never leaves half a file under the real name.
+        val temp = File(files, "$fileId.tmp")
         temp.outputStream().use {
             it.write(encrypted)
             it.fd.sync()
         }
-        if (!temp.renameTo(File(images, imageId))) throw IOException("Cannot save image")
+        if (!temp.renameTo(File(files, fileId))) throw IOException("Cannot save file")
     }
 
-    override fun deleteImage(imageId: String) { File(images, imageId).delete() }
-    override fun imageIds(): Set<String> = images.list().orEmpty().filterNot { it.endsWith(".tmp") }.toSet()
+    override fun deleteFile(fileId: String) { File(files, fileId).delete() }
+    override fun fileIds(): Set<String> = files.list().orEmpty().filterNot { it.endsWith(".tmp") }.toSet()
 }
 
 /** An AES key that lives in the phone's secure hardware and cannot be exported from it. */

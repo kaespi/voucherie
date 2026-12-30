@@ -7,6 +7,8 @@ at the checkout at full brightness, and share it with your family. Everything is
   photo or text code. Partly used vouchers can be reduced by the amount spent.
 - **Camera** inside the app: crop the picture, adjust brightness and contrast, or turn it into clean black
   and white. If the code is readable, the app also draws it afresh, which scans better than any photo.
+- **Documents**: attach one PDF, picture or other file of up to 5 MB to each coupon. PDFs and pictures are shown
+  inside the app, and a code in them is recognised.
 - **Checkout view**: white background, full brightness, adjustable size.
 - **Folders, search and sorting** by name, amount or expiration date.
 - **Reminders** two weeks and two days before expiration; days and time can be changed.
@@ -26,6 +28,12 @@ You need web space with HTTPS and PHP 8.1 or newer, and a MySQL/MariaDB database
 4. Open `https://example.com/voucherie/` in a browser. The answer `The Voucherie server is running`
    means that all is well. The tables are created automatically.
    If you see `not_configured`, `config.php` is missing. For `server_error`, look at the PHP error log.
+
+MySQL must accept requests of 8 MB for large documents (`max_allowed_packet`). This is usually the case.
+
+**Updating:** upload the new files over the old ones, but keep your `config.php`. The database is upgraded on the
+next request. Update the server first, then the app on all phones: version 1.0 of the app cannot change coupons
+that have a document.
 
 Back up the database regularly, as with any other data. A copy of it does not reveal your coupons.
 

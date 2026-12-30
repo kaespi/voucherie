@@ -7,7 +7,7 @@ breaks into the web space, copies the database or runs the server gets only encr
 
 | Someone who… | …learns |
 |---|---|
-| copies the database or its backup | user names, who shares a group with whom, number, size and time of changes. No store names, amounts, codes, pictures, folder or group names |
+| copies the database or its backup | user names, who shares a group with whom, number, size and time of changes. No store names, amounts, codes, pictures, documents, folder or group names |
 | controls the server | the same. They can also delete or withhold data, but not read or forge coupons, nor pass off an old version of a coupon as a newer one |
 | listens on the network | nothing beyond the server's name; only HTTPS is accepted, by the app and by the server |
 | finds your locked phone | that a coupon expires, if a reminder is on the lock screen, but not which one |
@@ -22,7 +22,7 @@ but the group's key is not replaced. If you part on bad terms, create a new grou
 ```
 password ──Argon2id──┬─ login proof ──► server (stores only a hash of it)
                      └─ wrap key ─┐
-recovery code ──HKDF── wrap key ──┴─► account key (random) ─► vault keys ─► coupons, pictures, names
+recovery code ──HKDF── wrap key ──┴─► account key (random) ─► vault keys ─► coupons, pictures, documents, names
                                                           └─► private X25519 key
 ```
 
@@ -43,8 +43,11 @@ The confirmed key is remembered, and a later change is refused.
 
 ## On the phone
 
-- Coupons and pictures are stored encrypted. The account key is protected by a key in the Android Keystore,
+- Coupons, pictures and documents are stored encrypted. The account key is protected by a key in the Android Keystore,
   which cannot be copied off the phone.
+- PDFs and pictures are shown inside the app, without a readable copy on the phone's storage. Other files can only be
+  opened with another app. You are warned before, because that app may keep a copy. The original of an attached file
+  stays where you took it from.
 - Screenshots, screen recording and the preview among recent apps are blocked.
 - Android's cloud backup and device transfer are switched off for the app.
 - Photos are taken inside the app and never reach the gallery. Metadata such as the location is removed.
@@ -56,5 +59,5 @@ The confirmed key is remembered, and a later change is refused.
 - Sign-in attempts are limited per user and address. Session tokens are stored only as hashes and expire
   after 180 days without use. Changing the password ends all other sessions.
 - New accounts need the registration code from `config.php`.
-- Deleting a coupon erases its contents and picture from the database. Only an empty marker remains, so that
+- Deleting a coupon erases its contents, picture and document from the database. Only an empty marker remains, so that
   other phones learn about it. Your hosting provider's backups may keep the encrypted data for longer.

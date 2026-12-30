@@ -83,6 +83,14 @@
     <string name="photo">Photo</string>
     <string name="photo_of_code">Photo of the code</string>
     <string name="size">Size</string>
+    <string name="document_unavailable">This document is not on your phone yet. Connect to the internet and try again.</string>
+    <string name="document_no_preview">Voucherie cannot show this file. Open it in another app with the button above.</string>
+    <string name="open_elsewhere">Open in another app</string>
+    <string name="open_elsewhere_text">The other app can read the document and may keep a copy of it.</string>
+    <string name="open">Open</string>
+    <string name="previous_page">Previous page</string>
+    <string name="next_page">Next page</string>
+    <string name="page_of">Page %1$d of %2$d</string>
 
     <!-- Editing -->
     <string name="edit_coupon">Edit coupon</string>
@@ -99,10 +107,14 @@
     <string name="choose_picture">From gallery</string>
     <string name="remove_picture">Remove picture</string>
     <string name="field_code">Code or password</string>
-    <string name="code_hint">Filled in automatically if the photo is readable</string>
+    <string name="code_hint">Filled in automatically if the photo or document contains a readable code</string>
     <string name="code_invalid">This text cannot be shown as the chosen code type</string>
     <string name="show_code_as">Show as</string>
     <string name="plain_text">Plain text</string>
+    <string name="section_document">Document</string>
+    <string name="add_document">Add PDF, picture or other file</string>
+    <string name="replace_document">Replace document</string>
+    <string name="remove_document">Remove document</string>
     <string name="section_place">Organise</string>
     <string name="field_folder">Folder (optional)</string>
     <string name="discard_title">Discard changes?</string>
@@ -238,6 +250,11 @@
     <string name="error_offline">No connection to the server.</string>
     <string name="error_crypto">The answer of the server failed a security check.</string>
     <string name="error_no_gallery">This phone has no app to choose pictures.</string>
+    <string name="error_no_files">This phone has no app to choose files.</string>
+    <string name="error_no_app">No app on this phone can open this file.</string>
+    <string name="error_document">This file cannot be read.</string>
+    <string name="error_document_too_large">This file is too large. Documents can have up to 5 MB.</string>
+    <string name="error_server_outdated">The server needs an update before documents can be uploaded. Your changes are safe on this phone.</string>
     <string name="error_picture">This picture cannot be opened.</string>
     <string name="error_unknown">Something went wrong.</string>
 </resources>

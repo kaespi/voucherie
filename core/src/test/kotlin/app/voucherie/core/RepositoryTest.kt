@@ -3,6 +3,7 @@ package app.voucherie.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,7 +23,7 @@ import java.nio.file.Files
 class MemoryStore : LocalStore {
     var items = mutableMapOf<String, ItemRecord>()
     var values = mutableMapOf<String, String>()
-    val images = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     override fun loadItems() = items.values.toList()
     override fun putItem(item: ItemRecord) { items[item.id] = item }
     override fun removeItem(id: String) { items.remove(id) }
@@ -38,10 +39,10 @@ class MemoryStore : LocalStore {
             throw e
         }
     }
-    override fun readImage(imageId: String) = images[imageId]
-    override fun writeImage(imageId: String, encrypted: ByteArray) { images[imageId] = encrypted }
-    override fun deleteImage(imageId: String) { images.remove(imageId) }
-    override fun imageIds() = images.keys.toSet()
+    override fun readFile(fileId: String) = files[fileId]
+    override fun writeFile(fileId: String, encrypted: ByteArray) { files[fileId] = encrypted }
+    override fun deleteFile(fileId: String) { files.remove(fileId) }
+    override fun fileIds() = files.keys.toSet()
 }
 
 class TestDeviceKey : DeviceKey {
@@ -87,7 +88,7 @@ class RepositoryTest {
             val reset = File(dir, "reset.php")
             reset.writeText(
                 "<?php \$c = require '$config'; \$p = new PDO(\$c['db_dsn'], \$c['db_user'], \$c['db_password']);" +
-                    "foreach (['images','items','members','vaults','sessions','users','throttle','meta'] as \$t) \$p->exec(\"DROP TABLE IF EXISTS \$t\");",
+                    "foreach (['documents','images','items','members','vaults','sessions','users','throttle','meta'] as \$t) \$p->exec(\"DROP TABLE IF EXISTS \$t\");",
             )
             check(ProcessBuilder("php", reset.path).inheritIO().start().waitFor() == 0)
         }
@@ -142,7 +143,7 @@ class RepositoryTest {
         assertEquals(listOf("Treats"), phone.state.folders)
         assertEquals("Treats", phone.coupon("Bakery").data.folder)
         phone.repo.delete(id)
-        assertTrue(phone.store.items.isEmpty() && phone.store.images.isEmpty())
+        assertTrue(phone.store.items.isEmpty() && phone.store.files.isEmpty())
     }
 
     @Test
@@ -151,10 +152,10 @@ class RepositoryTest {
         phone.register("anna")
         phone.repo.createGroup("SecretGroup")
         phone.repo.createFolder("SecretFolder")
-        phone.repo.save(null, phone.state.privateVaultId, CouponData("SecretTitle", code = "SecretCode"), picture)
+        phone.repo.save(null, phone.state.privateVaultId, CouponData("SecretTitle", code = "SecretCode"), picture, NewDocument("Secret.txt", "text/plain", "SecretText".toByteArray()))
         phone.syncOk()
         val local = phone.store.items.toString() + phone.store.values
-        assertFalse("Secret" in local)
+        assertFalse("Secret" in local || phone.store.files.values.any { "Secret" in it.decodeToString() })
         assertFalse(phone.state.account!!.username in phone.store.values.getValue("account"))
         if (System.getenv("VOUCHERIE_TEST_DSN") == null) {
             val disk = dir.listFiles()!!.filter { it.name.startsWith("db.sqlite") }.joinToString("") { it.readText(Charsets.ISO_8859_1) }
@@ -172,7 +173,7 @@ class RepositoryTest {
         assertFalse(first.coupon("Early").pending)
 
         val second = phone()
-        second.add("Typed on second phone", image = picture)
+        second.repo.save(null, second.state.privateVaultId, CouponData("Typed on second phone"), picture, pdf())
         second.repo.signIn(url, " Anna ", password)
         second.syncOk()
         assertEquals(setOf("Early", "Typed on second phone"), second.titles)
@@ -180,6 +181,7 @@ class RepositoryTest {
         server.destroy().also { server.waitFor() }
         assertArrayEquals("image must be available offline", picture, second.repo.image(id))
         assertArrayEquals(picture, second.repo.image(second.coupon("Typed on second phone").id))
+        assertArrayEquals(pdf().bytes, second.repo.document(second.coupon("Typed on second phone").id))
         assertFalse(second.repo.sync())
         assertNotNull(second.state.syncError)
         assertEquals(2, second.titles.size)
@@ -214,8 +216,119 @@ class RepositoryTest {
         anna.repo.save(moved, anna.state.privateVaultId, anna.coupon("Shared").data)
         anna.syncOk()
         ben.syncOk()
-        assertTrue(ben.titles.isEmpty() && ben.store.images.isEmpty())
+        assertTrue(ben.titles.isEmpty() && ben.store.files.isEmpty())
         assertArrayEquals(picture, anna.repo.image(anna.coupon("Shared").id))
+    }
+
+    /** Runs PHP code with \$p being the server's database. */
+    private fun database(code: String) {
+        val script = File(dir, "script.php")
+        script.writeText(
+            "<?php \$c = require '${File(dir, "config.php")}'; \$p = new PDO(\$c['db_dsn'], \$c['db_user'], \$c['db_password']);" +
+                "\$p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $code",
+        )
+        check(ProcessBuilder("php", script.path).inheritIO().start().waitFor() == 0)
+    }
+
+    private fun pdf(size: Int = 1000) = NewDocument("Gutschein.pdf", "application/pdf", ByteArray(size) { (it * 7).toByte() })
+
+    @Test
+    fun `a document stays with its coupon`() = runBlocking {
+        val (anna, ben, group) = family()
+        val large = pdf(MAX_DOCUMENT_BYTES)
+        val id = anna.repo.save(null, anna.state.privateVaultId, CouponData("Hotel"), picture, large)
+        assertEquals(Document(anna.coupon("Hotel").data.document!!.id, "Gutschein.pdf", "application/pdf", MAX_DOCUMENT_BYTES), anna.coupon("Hotel").data.document)
+        assertEquals(1, anna.state.coupons.query(ListQuery("gutschein")).size)
+        anna.syncOk()
+
+        // Sharing encrypts it anew; editing other things keeps it.
+        val shared = anna.repo.save(id, group, anna.coupon("Hotel").data)
+        anna.repo.update(shared) { it.copy(description = "Two nights") }
+        anna.syncOk()
+        ben.syncOk()
+        assertEquals(2, ben.store.files.size)
+        assertArrayEquals(large.bytes, ben.repo.document(shared))
+        assertArrayEquals(picture, ben.repo.image(shared))
+
+        // Ben replaces it, then Anna removes it.
+        ben.repo.save(shared, group, ben.coupon("Hotel").data, newDocument = NewDocument("new.txt", "text/plain", "hello".toByteArray()))
+        ben.syncOk()
+        anna.syncOk()
+        assertEquals("new.txt", anna.coupon("Hotel").data.document?.name)
+        assertEquals("hello", anna.repo.document(shared)?.decodeToString())
+        anna.repo.save(shared, group, anna.coupon("Hotel").data.copy(document = null))
+        anna.syncOk()
+        ben.syncOk()
+        for (phone in listOf(anna, ben)) {
+            assertNull(phone.coupon("Hotel").data.document)
+            assertNull(phone.repo.document(shared))
+            assertEquals(1, phone.store.files.size)
+        }
+        database("if (\$p->query('SELECT COUNT(*) FROM documents')->fetchColumn() != 0) exit(1);")
+        assertThrows(IllegalArgumentException::class.java) { pdf(MAX_DOCUMENT_BYTES + 1) }
+        Unit
+    }
+
+    @Test
+    fun `two people attaching documents at the same time`() = runBlocking {
+        val (anna, ben, group) = family()
+        val id = anna.add("Voucher", group)
+        anna.syncOk()
+        ben.syncOk()
+        repeat(5) { round ->
+            listOf(anna to "a$round", ben to "b$round").map { (phone, name) ->
+                async {
+                    phone.repo.save(id, group, phone.coupon("Voucher").data, newDocument = NewDocument(name, "text/plain", name.toByteArray()))
+                    phone.syncOk()
+                }
+            }.awaitAll()
+            repeat(2) { anna.syncOk(); ben.syncOk() }
+            assertEquals(anna.coupon("Voucher").data, ben.coupon("Voucher").data)
+            for (phone in listOf(anna, ben)) assertEquals(phone.coupon("Voucher").data.document!!.name, phone.repo.document(id)?.decodeToString())
+        }
+        // Deleting a coupon, even one that never arrived, leaves nothing behind.
+        anna.repo.delete(id)
+        anna.syncOk()
+        database("if (\$p->query('SELECT COUNT(*) FROM documents')->fetchColumn() != 0) exit(1);")
+    }
+
+    @Test
+    fun `a server of version 1 is upgraded and phones of version 1 cannot lose documents`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        val vault = anna.state.privateVaultId
+        val id = anna.add("Old", image = picture)
+        anna.syncOk()
+        database(
+            "\$p->exec('DROP TABLE documents'); \$p->exec('ALTER TABLE items DROP COLUMN document_id'); \$p->exec(\"UPDATE meta SET v = '1' WHERE k = 'schema'\");",
+        )
+        // Several first requests at once
+        (1..4).map { async(kotlinx.coroutines.Dispatchers.IO) { assertEquals("signed_out", code { ApiClient(url).call("sync") }) } }.awaitAll()
+        anna.repo.save(id, vault, anna.coupon("Old").data, newDocument = pdf())
+        anna.syncOk()
+        val second = phone()
+        second.repo.signIn(url, "anna", password)
+        second.syncOk()
+        assertArrayEquals(pdf().bytes, second.repo.document(id))
+        assertArrayEquals(picture, second.repo.image(id))
+
+        // What version 1 would send
+        val account = json.decodeFromString(Account.serializer(), anna.deviceKey.unwrap(anna.store.values.getValue("account").unb64()).decodeToString())
+        assertEquals("update_app", code {
+            ApiClient(url, account.token).call("putItem") {
+                put("vaultId", JsonPrimitive(vault)); put("id", JsonPrimitive(id)); put("rev", JsonPrimitive(3)); put("blob", JsonPrimitive("AAAA"))
+            }
+        })
+        // An edit made with version 1 that is still waiting when the app is updated
+        val vaults = json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(VaultRecord.serializer()), anna.store.values.getValue("vaults"))
+        val key = Crypto.decrypt(account.accountKey.unb64(), vaults.single().wrappedKey.unb64(), "vault-key|$vault")
+        val imageId = anna.coupon("Old").data.imageId
+        val draft = Crypto.encrypt(key, """{"title":"Edited","imageId":"$imageId"}""".toByteArray(), "draft|$vault|$id").b64()
+        anna.store.putItem(anna.store.items.getValue(id).copy(draft = draft))
+        anna.restart()
+        assertEquals("Gutschein.pdf", anna.coupon("Edited").data.document?.name)
+        anna.syncOk()
+        second.syncOk()
+        assertArrayEquals(pdf().bytes, second.repo.document(second.coupon("Edited").id))
     }
 
     @Test
@@ -273,7 +386,7 @@ class RepositoryTest {
         ben.syncOk()
         val own = ben.add("Ben's", image = picture)
         ben.syncOk()
-        ben.repo.save(own, group, ben.coupon("Ben's").data) // offline: not uploaded yet
+        ben.repo.save(own, group, ben.coupon("Ben's").data, newDocument = pdf()) // offline: not uploaded yet
         val benId = anna.state.groups.single().members.single { it.username == "ben" }.userId
         anna.repo.removeMember(group, benId)
         ben.syncOk()
@@ -281,6 +394,7 @@ class RepositoryTest {
         assertTrue(ben.state.groups.isEmpty())
         assertEquals(setOf("Ben's"), ben.titles)
         assertArrayEquals(picture, ben.repo.image(ben.coupon("Ben's").id))
+        assertArrayEquals(pdf().bytes, ben.repo.document(ben.coupon("Ben's").id))
         anna.syncOk()
         assertEquals(setOf("Shared"), anna.titles)
 
@@ -334,19 +448,23 @@ class RepositoryTest {
         val (anna, _, group) = family()
         assertEquals("username_taken", code { phone().register("anna") })
         val eve = phone().also { it.register("eve") }
-        val coupon = anna.add("Shared", group, picture)
+        val coupon = anna.repo.save(null, group, CouponData("Shared"), picture, pdf())
         anna.syncOk()
         val token = json.decodeFromString(Account.serializer(), eve.deviceKey.unwrap(eve.store.values.getValue("account").unb64()).decodeToString()).token
         val api = ApiClient(url, token)
         val imageId = anna.coupon("Shared").data.imageId!!
+        val documentId = anna.coupon("Shared").data.document!!.id
         fun attack(action: String, vararg fields: Pair<String, Any>) = runCatching {
             api.call(action) {
                 fields.forEach { (k, v) -> if (v is Int) put(k, kotlinx.serialization.json.JsonPrimitive(v)) else put(k, kotlinx.serialization.json.JsonPrimitive(v.toString())) }
             }
         }.exceptionOrNull().let { (it as ApiException).code }
         assertEquals("not_found", attack("getImage", "id" to coupon, "imageId" to imageId))
+        assertEquals("not_found", attack("getDocument", "id" to coupon, "documentId" to documentId))
         assertEquals("forbidden", attack("deleteItem", "id" to coupon, "vaultId" to group))
-        assertEquals("forbidden", attack("deleteItem", "id" to coupon, "vaultId" to group))
+        for (vault in listOf(group, eve.state.privateVaultId)) {
+            assertEquals("forbidden", attack("putDocument", "id" to coupon, "vaultId" to vault, "documentId" to Crypto.newId(), "data" to "AAAA"))
+        }
         assertEquals("forbidden", attack("putItem", "id" to coupon, "vaultId" to group, "rev" to 2, "blob" to "AAAA"))
         assertEquals("forbidden", attack("putItem", "id" to coupon, "vaultId" to eve.state.privateVaultId, "rev" to 2, "blob" to "AAAA"))
         assertEquals("forbidden", attack("renameGroup", "id" to group, "nameBlob" to "AAAA"))

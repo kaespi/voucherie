@@ -56,6 +56,7 @@ fun App(model: MainViewModel) {
                     Screen.CouponList -> ListScreen(model, state)
                     is Screen.Detail -> CouponOrBack(model, screen.id, state) { DetailScreen(model, state, it) }
                     is Screen.Code -> CouponOrBack(model, screen.id, state) { CodeScreen(model, it) }
+                    is Screen.Document -> CouponOrBack(model, screen.id, state) { DocumentScreen(model, it) }
                     Screen.Edit -> model.form?.let { EditScreen(model, state, it) }
                     Screen.Groups -> GroupsScreen(model, state)
                     is Screen.Invite -> InviteScreen(model, screen.groupId)

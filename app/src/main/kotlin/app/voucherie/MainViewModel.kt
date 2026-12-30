@@ -18,6 +18,7 @@ import app.voucherie.core.InvalidRecoveryCode
 import app.voucherie.core.InvalidServerAddress
 import app.voucherie.core.KeyMismatch
 import app.voucherie.core.ListQuery
+import app.voucherie.core.NewDocument
 import app.voucherie.core.SortBy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ sealed interface Screen {
     data object CouponList : Screen
     data class Detail(val id: String) : Screen
     data class Code(val id: String) : Screen
+    data class Document(val id: String) : Screen
     data object Edit : Screen
     data object Groups : Screen
     data class Invite(val groupId: String) : Screen
@@ -59,6 +61,9 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
     var keepImage by mutableStateOf(original?.imageId != null)
     var newImage by mutableStateOf<ByteArray?>(null)
 
+    var document by mutableStateOf(original?.document)
+    var newDocument by mutableStateOf<NewDocument?>(null)
+
     /** Picture waiting to be cropped and cleaned up. */
     var rawPicture by mutableStateOf<Bitmap?>(null)
     var takingPhoto by mutableStateOf(false)
@@ -79,11 +84,12 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
             codeFormat = codeFormat?.name.takeIf { code.isNotBlank() },
             imageId = original?.imageId.takeIf { keepImage },
             folder = folder.trim(),
+            document = document,
         )
     }
 
     private val initial = toData() to vaultId
-    val changed get() = newImage != null || initial != (toData() to vaultId)
+    val changed get() = newImage != null || newDocument != null || initial != (toData() to vaultId)
 }
 
 class MainViewModel(private val app: VoucherieApp) : ViewModel() {
@@ -220,12 +226,27 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
         }
     }
 
+    /** If the coupon has no code yet, it is taken from the document. */
+    fun loadDocument(uri: Uri) {
+        val form = form ?: return
+        run(wait = true) {
+            val document = withContext(Dispatchers.IO) { Documents.load(app, uri) } ?: return@run message(R.string.error_document)
+            form.newDocument = document
+            if (form.code.isNotBlank() || form.newImage != null || form.keepImage) return@run
+            val code = withContext(Dispatchers.Default) { Documents.findCode(app, document) } ?: return@run
+            if (form.code.isNotBlank()) return@run // typed in the meantime
+            form.code = code.text
+            form.codeFormat = code.format
+            message(R.string.code_found)
+        }
+    }
+
     fun saveForm() {
         val form = form ?: return
         if (!form.valid) return
         run(wait = true) {
             val data = form.toData()
-            val id = repository.save(form.id, form.vaultId, data, form.newImage)
+            val id = repository.save(form.id, form.vaultId, data, form.newImage, form.newDocument)
             data.currency?.let { settings.currency = it }
             this.form = null
             showOnly(Screen.Detail(id))
@@ -301,12 +322,14 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
                 "not_voucherie" -> R.string.error_not_voucherie
                 "not_configured" -> R.string.error_not_configured
                 "https_required" -> R.string.error_https_required
+                "unknown_action" -> R.string.error_server_outdated
                 "vault_full", "too_large" -> R.string.error_too_large
                 else -> R.string.error_server
             }
             is KeyMismatch -> R.string.error_key_mismatch
             is InvalidServerAddress -> R.string.error_server_address
             is InvalidRecoveryCode -> R.string.error_recovery_code
+            is DocumentTooLarge -> R.string.error_document_too_large
             is javax.net.ssl.SSLException -> R.string.error_tls
             is IOException -> R.string.error_offline
             is GeneralSecurityException -> R.string.error_crypto

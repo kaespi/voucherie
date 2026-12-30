@@ -9,6 +9,8 @@ import android.os.Build
 import androidx.core.graphics.scale
 import app.voucherie.core.PixelImage
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
 
 /** Everything about bitmaps that is not specific to a screen. */
 object Pictures {
@@ -17,9 +19,17 @@ object Pictures {
     private const val MAX_STORED_BYTES = 2_500_000
 
     /** Loads a picture chosen by the user, or returns null if it is not readable. */
-    fun load(context: Context, uri: Uri): Bitmap? = try {
+    fun load(context: Context, uri: Uri): Bitmap? = load(
+        bytes = { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException() },
+        source = { ImageDecoder.createSource(context.contentResolver, uri) },
+    )
+
+    /** The same for a picture in memory. */
+    fun load(bytes: ByteArray): Bitmap? = load({ bytes }, { ImageDecoder.createSource(ByteBuffer.wrap(bytes)) })
+
+    private fun load(bytes: () -> ByteArray, source: () -> ImageDecoder.Source): Bitmap? = try {
         if (Build.VERSION.SDK_INT >= 28) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            ImageDecoder.decodeBitmap(source()) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need to read the pixels
                 val largest = maxOf(info.size.width, info.size.height)
                 if (largest > MAX_INPUT_SIDE) {
@@ -28,15 +38,15 @@ object Pictures {
                 }
             }
         } else {
-            val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val content = bytes()
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            BitmapFactory.decodeByteArray(content, 0, content.size, options)
             options.inSampleSize = 1
             while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > MAX_INPUT_SIDE * 1.5) options.inSampleSize *= 2
             options.inJustDecodeBounds = false
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            BitmapFactory.decodeByteArray(content, 0, content.size, options)
         }
-    } catch (_: java.io.IOException) {
+    } catch (_: IOException) {
         null
     } catch (_: SecurityException) {
         null

@@ -1,5 +1,7 @@
 package app.voucherie.core
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.math.BigDecimal
@@ -8,7 +10,19 @@ import java.text.Normalizer
 import java.time.LocalDate
 import java.util.Locale
 
+/** The largest document the server accepts. */
+const val MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+
 internal val json = Json { ignoreUnknownKeys = true }
+
+/** A PDF, picture or any other file attached to a coupon. [type] is its MIME type. */
+@Serializable
+data class Document(val id: String, val name: String, val type: String, val size: Int)
+
+/** A document about to be attached, not encrypted yet. */
+class NewDocument(val name: String, val type: String, val bytes: ByteArray) {
+    init { require(bytes.size <= MAX_DOCUMENT_BYTES) }
+}
 
 /**
  * The contents of a coupon. This is what gets encrypted; the server never sees any of it.
@@ -19,6 +33,7 @@ internal val json = Json { ignoreUnknownKeys = true }
  * @property folder folder name, or "" for none. It travels with the coupon, so a shared coupon sits
  *   in the same folder for everyone in the group.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class CouponData(
     val title: String,
@@ -30,6 +45,8 @@ data class CouponData(
     val codeFormat: String? = null,
     val imageId: String? = null,
     val folder: String = "",
+    /** Always written, even if null: without the field, the coupon was edited by version 1.0, which did not know it. */
+    @EncodeDefault val document: Document? = null,
 ) {
     val expiryDate: LocalDate? get() = expires?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val amountValue: BigDecimal? get() = amount?.toBigDecimalOrNull()
@@ -93,7 +110,7 @@ fun List<Coupon>.query(query: ListQuery, groupName: (vaultId: String) -> String?
             when (query.scope) {
                 SearchScope.TITLE -> d.title
                 SearchScope.DESCRIPTION -> d.description
-                SearchScope.ALL -> listOfNotNull(d.title, d.description, d.code, d.folder, d.amount, d.currency, d.expires, groupName(coupon.vaultId))
+                SearchScope.ALL -> listOfNotNull(d.title, d.description, d.code, d.folder, d.amount, d.currency, d.expires, d.document?.name, groupName(coupon.vaultId))
                     .joinToString("\n")
             },
         )
@@ -154,6 +171,7 @@ fun mergeCoupons(base: CouponData?, mine: CouponData, theirs: CouponData): Merge
         codeFormat = code.second,
         imageId = code.third,
         folder = pick(CouponData::folder),
+        document = pick(CouponData::document),
     )
     return MergeResult(merged, conflict)
 }

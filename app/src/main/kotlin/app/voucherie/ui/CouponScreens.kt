@@ -134,6 +134,7 @@ fun DetailScreen(model: MainViewModel, state: AppState, coupon: Coupon) {
                 IconButton({ copySecret(context, data.code); model.message(R.string.copied) }) { Icon(Icons.Outlined.ContentCopy, str(R.string.copy)) }
             }
         }
+        data.document?.let { DocumentCard(it.name, it.size, onClick = { model.open(Screen.Document(coupon.id)) }) }
         if (data.folder.isNotEmpty()) Fact(Icons.Outlined.Folder, data.folder)
         if (group != null) Fact(Icons.Outlined.Group, str(R.string.shared_in, group)) else Fact(Icons.Outlined.Lock, str(R.string.only_me))
         if (group != null && coupon.updatedBy != null) {
@@ -274,7 +275,7 @@ fun CodeScreen(model: MainViewModel, coupon: Coupon) {
 }
 
 @Composable
-private fun FullBrightness() {
+internal fun FullBrightness() {
     val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
         fun setBrightness(value: Float) { window.attributes = window.attributes.apply { screenBrightness = value } }

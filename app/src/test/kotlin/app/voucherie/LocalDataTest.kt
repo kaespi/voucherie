@@ -39,7 +39,7 @@ open class LocalDataTest {
         val item = ItemRecord("a", "v", draft = "secret")
         store.putItem(item)
         store.putValue("k", "1")
-        store.writeImage("i", byteArrayOf(1, 2))
+        store.writeFile("i", byteArrayOf(1, 2))
         runCatching {
             store.transaction {
                 store.removeItem("a")
@@ -51,10 +51,10 @@ open class LocalDataTest {
         val again = SqliteStore(app)
         assertEquals(listOf(item), again.loadItems())
         assertEquals("1", again.getValue("k"))
-        assertArrayEquals(byteArrayOf(1, 2), again.readImage("i"))
-        assertEquals(setOf("i"), again.imageIds())
-        again.deleteImage("i")
-        assertNull(again.readImage("i"))
+        assertArrayEquals(byteArrayOf(1, 2), again.readFile("i"))
+        assertEquals(setOf("i"), again.fileIds())
+        again.deleteFile("i")
+        assertNull(again.readFile("i"))
     }
 
     @Test

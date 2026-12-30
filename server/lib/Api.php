@@ -23,12 +23,13 @@ final class Api
     private const THROTTLE_WINDOW = 900;
     private const MAX_ITEMS_PER_VAULT = 5000;
     private const MAX_IMAGE = 4_000_000;
+    private const MAX_DOCUMENT = 7_000_000; // 5 MB before encryption and Base64
     private const MAX_BLOB = 100_000;
     private const MAX_KEY = 500;
 
     private const PUBLIC_ACTIONS = ['info', 'prelogin', 'register', 'login', 'recover', 'resetPassword'];
     private const USER_ACTIONS = ['logout', 'changePassword', 'changeRecovery', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
-        'getImage', 'createGroup', 'renameGroup', 'deleteGroup', 'lookupUser', 'invite', 'acceptInvite', 'removeMember'];
+        'getImage', 'putDocument', 'getDocument', 'createGroup', 'renameGroup', 'deleteGroup', 'lookupUser', 'invite', 'acceptInvite', 'removeMember'];
 
     private array $in = [];
     /** @var array the signed-in user's row */
@@ -56,7 +57,7 @@ final class Api
 
     private function info(): array
     {
-        return ['name' => 'voucherie', 'api' => 1];
+        return ['name' => 'voucherie', 'api' => 2];
     }
 
     /** Key-derivation parameters for a user. Unknown users get a stable fake answer. */
@@ -240,7 +241,8 @@ final class Api
         $blob = $this->b64('blob', self::MAX_BLOB);
         $imageId = isset($this->in['imageId']) ? $this->id('imageId') : null;
         $image = isset($this->in['image']) ? $this->b64('image', self::MAX_IMAGE) : null;
-        return $this->db->tx(function () use ($vaultId, $id, $rev, $blob, $imageId, $image) {
+        $documentId = isset($this->in['documentId']) ? $this->id('documentId') : null;
+        return $this->db->tx(function () use ($vaultId, $id, $rev, $blob, $imageId, $image, $documentId) {
             $this->requireMember($vaultId);
             $seq = $this->nextSeq($vaultId); // also locks the vault, so the checks below cannot race
             $old = $this->db->row('SELECT * FROM items WHERE id = ?' . $this->db->lock(), [$id]);
@@ -253,16 +255,24 @@ final class Api
             if ($rev !== ($old ? (int)$old['rev'] : 0) + 1) {
                 throw new ApiError(409, 'conflict', $old ? ['item' => $this->itemOut($old)] : []);
             }
+            // Version 1.0 of the app does not know documents and would drop them with every edit.
+            if (isset($old['document_id']) && !array_key_exists('documentId', $this->in)) {
+                throw new ApiError(409, 'update_app');
+            }
+            if ($documentId !== null && !$this->db->row('SELECT item_id FROM documents WHERE vault_id = ? AND item_id = ? AND document_id = ?',
+                [$vaultId, $id, $documentId])) {
+                throw new ApiError(409, 'document_missing');
+            }
             if (!$old) {
                 $count = $this->db->row('SELECT COUNT(*) AS n FROM items WHERE vault_id = ? AND deleted = 0', [$vaultId]);
                 if ((int)$count['n'] >= self::MAX_ITEMS_PER_VAULT) {
                     throw new ApiError(409, 'vault_full');
                 }
-                $this->db->run('INSERT INTO items (id, vault_id, rev, seq, deleted, item_blob, image_id, updated_by)
-                    VALUES (?,?,?,?,0,?,?,?)', [$id, $vaultId, $rev, $seq, $blob, $imageId, $this->user['username']]);
+                $this->db->run('INSERT INTO items (id, vault_id, rev, seq, deleted, item_blob, image_id, document_id, updated_by)
+                    VALUES (?,?,?,?,0,?,?,?,?)', [$id, $vaultId, $rev, $seq, $blob, $imageId, $documentId, $this->user['username']]);
             } else {
-                $this->db->run('UPDATE items SET rev = ?, seq = ?, item_blob = ?, image_id = ?, updated_by = ? WHERE id = ?',
-                    [$rev, $seq, $blob, $imageId, $this->user['username'], $id]);
+                $this->db->run('UPDATE items SET rev = ?, seq = ?, item_blob = ?, image_id = ?, document_id = ?, updated_by = ? WHERE id = ?',
+                    [$rev, $seq, $blob, $imageId, $documentId, $this->user['username'], $id]);
             }
             if ($imageId !== ($old['image_id'] ?? null)) {
                 $this->db->run('DELETE FROM images WHERE item_id = ?', [$id]);
@@ -272,6 +282,9 @@ final class Api
                     }
                     $this->db->run('INSERT INTO images (item_id, image_id, data) VALUES (?,?,?)', [$id, $imageId, $image]);
                 }
+            }
+            if ($documentId !== ($old['document_id'] ?? null)) {
+                $this->keepDocuments($vaultId, $id, $documentId);
             }
             return ['rev' => $rev];
         });
@@ -285,14 +298,60 @@ final class Api
         return $this->db->tx(function () use ($id, $vaultId) {
             $this->requireMember($vaultId);
             $seq = $this->nextSeq($vaultId);
-            // Contents and image are erased; only the marker that tells other phones about it stays.
+            // Contents, image and document are erased; only the marker that tells other phones about it stays.
             $changed = $this->db->run('UPDATE items SET deleted = 1, rev = rev + 1, seq = ?, item_blob = NULL, image_id = NULL,
-                updated_by = ? WHERE id = ? AND vault_id = ? AND deleted = 0', [$seq, $this->user['username'], $id, $vaultId]);
+                document_id = NULL, updated_by = ? WHERE id = ? AND vault_id = ? AND deleted = 0', [$seq, $this->user['username'], $id, $vaultId]);
             if ($changed->rowCount() > 0) {
                 $this->db->run('DELETE FROM images WHERE item_id = ?', [$id]);
             }
+            $this->keepDocuments($vaultId, $id); // even if the coupon itself never arrived
             return [];
         });
+    }
+
+    /**
+     * Stores a document ahead of the coupon that refers to it. It is a request of its own, because
+     * together with an image it could exceed what web hosts accept.
+     */
+    private function putDocument(): array
+    {
+        $vaultId = $this->id('vaultId');
+        $id = $this->id('id');
+        $documentId = $this->id('documentId');
+        $data = $this->b64('data', self::MAX_DOCUMENT);
+        return $this->db->tx(function () use ($vaultId, $id, $documentId, $data) {
+            $this->requireMember($vaultId);
+            $this->nextSeq($vaultId); // locks the vault
+            $item = $this->db->row('SELECT vault_id, deleted, document_id FROM items WHERE id = ?', [$id]);
+            if ($item && $item['vault_id'] !== $vaultId) {
+                throw new ApiError(403, 'forbidden');
+            }
+            if ($item && $item['deleted']) {
+                throw new ApiError(410, 'item_deleted');
+            }
+            if ($documentId !== ($item['document_id'] ?? null)) {
+                // The coupon's current document stays until the coupon refers to the new one.
+                $this->keepDocuments($vaultId, $id, $item['document_id'] ?? null);
+                $this->db->run('INSERT INTO documents (vault_id, item_id, document_id, data) VALUES (?,?,?,?)', [$vaultId, $id, $documentId, $data]);
+            }
+            return [];
+        });
+    }
+
+    private function getDocument(): array
+    {
+        $row = $this->db->row(
+            "SELECT d.data FROM documents d JOIN items i ON i.id = d.item_id AND i.vault_id = d.vault_id AND i.document_id = d.document_id
+                JOIN members m ON m.vault_id = i.vault_id AND m.user_id = ? AND m.status = 'active'
+                WHERE d.item_id = ? AND d.document_id = ?",
+            [$this->user['id'], $this->id('id'), $this->id('documentId')]);
+        return $row ?? throw new ApiError(404, 'not_found');
+    }
+
+    /** Deletes the documents of a coupon, except $keep. */
+    private function keepDocuments(string $vaultId, string $itemId, ?string $keep = null): void
+    {
+        $this->db->run('DELETE FROM documents WHERE vault_id = ? AND item_id = ? AND document_id <> ?', [$vaultId, $itemId, $keep ?? '']);
     }
 
     private function getImage(): array

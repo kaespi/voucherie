@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -157,6 +158,9 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
             }
         }
 
+        Text(str(R.string.section_document), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+        DocumentField(model, form)
+
         Text(str(R.string.section_place), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
         FolderField(form, state.folders)
         if (state.groups.isNotEmpty()) {
@@ -182,6 +186,28 @@ private fun PicturePreview(model: MainViewModel, form: EditForm) {
         IconButton({ form.newImage = null; form.keepImage = false }, Modifier.align(Alignment.TopEnd)) {
             Icon(Icons.Default.Close, str(R.string.remove_picture), tint = Color.Black)
         }
+    }
+}
+
+@Composable
+private fun DocumentField(model: MainViewModel, form: EditForm) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.loadDocument(uri) }
+    val new = form.newDocument
+    val old = form.document
+    if (new != null || old != null) {
+        DocumentCard(new?.name ?: old!!.name, new?.bytes?.size ?: old!!.size) {
+            IconButton({ form.newDocument = null; form.document = null }) { Icon(Icons.Default.Close, str(R.string.remove_document)) }
+        }
+    }
+    FilledTonalButton({
+        try {
+            picker.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            model.message(R.string.error_no_files)
+        }
+    }, Modifier.fillMaxWidth(), enabled = !model.busy) {
+        Icon(Icons.Outlined.AttachFile, null)
+        Text(str(if (new == null && old == null) R.string.add_document else R.string.replace_document), Modifier.padding(start = 8.dp))
     }
 }
 

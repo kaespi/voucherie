@@ -56,8 +56,8 @@ try {
         respond(405, ['error' => 'post_only', 'message' => 'The Voucherie server is running. Enter its address in the app.']);
     }
 
-    $raw = (string)file_get_contents('php://input', false, null, 0, 6_000_001);
-    if (strlen($raw) > 6_000_000) {
+    $raw = (string)file_get_contents('php://input', false, null, 0, 7_200_001);
+    if (strlen($raw) > 7_200_000) {
         throw new ApiError(413, 'too_large');
     }
     $input = json_decode($raw === '' ? '{}' : $raw, true, 16);
