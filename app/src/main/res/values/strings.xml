@@ -237,6 +237,7 @@
     <string name="error_tls">No secure connection to the server. Check its address and certificate.</string>
     <string name="error_offline">No connection to the server.</string>
     <string name="error_crypto">The answer of the server failed a security check.</string>
+    <string name="error_no_gallery">This phone has no app to choose pictures.</string>
     <string name="error_picture">This picture cannot be opened.</string>
     <string name="error_unknown">Something went wrong.</string>
 </resources>

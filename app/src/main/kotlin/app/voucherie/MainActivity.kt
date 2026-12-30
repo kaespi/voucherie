@@ -1,5 +1,7 @@
 package app.voucherie
 
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -7,7 +9,6 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
@@ -78,8 +79,10 @@ class MainActivity : FragmentActivity() {
         private const val LOCK_AFTER_MS = 60_000L
         private const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 
-        /** False if the phone itself has no screen lock, because then there is nothing to ask for. */
-        fun canLock(context: android.content.Context) =
-            BiometricManager.from(context).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        /**
+         * False if the phone itself has no screen lock, because then there is nothing to ask for. Problems with
+         * the fingerprint reader do not count: the PIN always works, and they must not open the app.
+         */
+        fun canLock(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
     }
 }

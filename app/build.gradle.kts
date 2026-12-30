@@ -72,6 +72,8 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.work)
     implementation(libs.biometric)
+    // Biometric brings a version from 2020 that crashes when a photo is picked or a permission requested.
+    implementation(libs.fragment)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))

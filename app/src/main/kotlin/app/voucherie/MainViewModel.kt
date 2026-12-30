@@ -1,6 +1,7 @@
 package app.voucherie
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -19,9 +20,11 @@ import app.voucherie.core.KeyMismatch
 import app.voucherie.core.ListQuery
 import app.voucherie.core.SortBy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.time.LocalDate
@@ -206,6 +209,15 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
     fun edit(coupon: Coupon?) {
         form = EditForm(coupon, settings.currency, query.folder.orEmpty(), state.value.privateVaultId)
         open(Screen.Edit)
+    }
+
+    /** Not tied to the form's screen: after a long search in the gallery, the lock screen takes its place. */
+    fun loadPicture(uri: Uri) {
+        val form = form ?: return
+        run {
+            val picture = withContext(Dispatchers.IO) { Pictures.load(app, uri) }
+            if (picture != null) form.rawPicture = picture else message(R.string.error_picture)
+        }
     }
 
     fun saveForm() {

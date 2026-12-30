@@ -1,5 +1,6 @@
 package app.voucherie.ui
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -42,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,9 +61,6 @@ import app.voucherie.R
 import app.voucherie.core.AppState
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -95,13 +91,8 @@ fun EditScreen(model: MainViewModel, state: AppState, form: EditForm) {
 @Composable
 private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
     var confirmDiscard by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val picture = withContext(Dispatchers.IO) { Pictures.load(context, uri) }
-            if (picture != null) form.rawPicture = picture else model.message(R.string.error_picture)
-        }
+        if (uri != null) model.loadPicture(uri)
     }
     val changed = form.changed
     val back = { if (changed) confirmDiscard = true else model.back() }
@@ -136,7 +127,13 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
                 Icon(Icons.Outlined.PhotoCamera, null)
                 Text(str(R.string.take_photo), Modifier.padding(start = 8.dp))
             }
-            FilledTonalButton({ picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f)) {
+            FilledTonalButton({
+                try {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                } catch (_: ActivityNotFoundException) {
+                    model.message(R.string.error_no_gallery)
+                }
+            }, Modifier.weight(1f)) {
                 Icon(Icons.Outlined.Image, null)
                 Text(str(R.string.choose_picture), Modifier.padding(start = 8.dp))
             }

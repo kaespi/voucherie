@@ -1,6 +1,11 @@
 package app.voucherie
 
+import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -37,6 +42,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -196,6 +202,31 @@ class AppTest {
     }
 
     @Test
+    fun `gallery can be opened and the camera permission is requested`() {
+        tapIcon("Add coupon")
+        ui.onNodeWithText("From gallery").performScrollTo().performClick()
+        assertEquals("image/*", shadowOf(ui.activity).nextStartedActivityForResult.intent.type)
+        tap("Take photo")
+        waitFor("needs the camera")
+        assertEquals(listOf(Manifest.permission.CAMERA), shadowOf(ui.activity).lastRequestedPermission.requestedPermissions.toList())
+    }
+
+    @Test
+    fun `a chosen picture is still loaded if the app locks meanwhile`() {
+        // Robolectric cannot open pictures this way, but the message shows as well that loading went on.
+        tapIcon("Add coupon")
+        ui.onNodeWithText("From gallery").performScrollTo().performClick()
+        val request = shadowOf(ui.activity).nextStartedActivityForResult.intent
+        ui.runOnUiThread {
+            shadowOf(ui.activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(Uri.parse("file:///missing.jpg")))
+            model.locked = true
+        }
+        waitFor("Voucherie is locked")
+        ui.runOnUiThread { model.locked = false }
+        waitFor("This picture cannot be opened")
+    }
+
+    @Test
     fun `leaving a half-filled form asks first`() {
         waitFor("No coupons yet")
         tapIcon("Add coupon")
@@ -214,6 +245,7 @@ class AppTest {
         samples()
         waitFor("Kino Rex")
         ui.activity.voucherie.settings.appLock = true
+        shadowOf(ui.activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         ui.runOnUiThread { model.locked = true }
         waitFor("Voucherie is locked")
         ui.onNodeWithText("Kino Rex").assertDoesNotExist()
