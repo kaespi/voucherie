@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import app.voucherie.R
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.CodeMatrix
@@ -125,15 +128,15 @@ fun Page(
                 actions = { actions() },
             )
         },
-        bottomBar = bottomBar,
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().imePadding()) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
+            bottomBar()
         }
     }
 }
@@ -280,6 +283,18 @@ fun Hint(text: String, modifier: Modifier = Modifier, icon: @Composable (() -> U
             Box(Modifier.weight(1f).padding(vertical = 4.dp)) { Text(text, style = MaterialTheme.typography.bodyMedium) }
             action?.invoke()
         }
+    }
+}
+
+/** For screens that are always white or always black, whatever the theme. */
+@Composable
+fun StatusBarIcons(dark: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, dark) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val before = bars.isAppearanceLightStatusBars
+        bars.isAppearanceLightStatusBars = dark
+        onDispose { bars.isAppearanceLightStatusBars = before }
     }
 }
 

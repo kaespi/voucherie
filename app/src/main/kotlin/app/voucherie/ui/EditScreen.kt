@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -112,9 +110,7 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
     Page(
         str(if (form.id == null) R.string.add_coupon else R.string.edit_coupon), back, busy = model.busy,
         bottomBar = {
-            Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Button(model::saveForm, Modifier.fillMaxWidth(), enabled = form.valid && !model.busy) { Text(str(R.string.save)) }
-            }
+            Button(model::saveForm, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), enabled = form.valid && !model.busy) { Text(str(R.string.save)) }
         },
     ) {
         val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)

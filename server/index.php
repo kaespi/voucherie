@@ -49,6 +49,9 @@ try {
         respond(403, ['error' => 'https_required', 'message' => 'This server only answers over HTTPS.']);
     }
 
+    // Before anything else, so that opening the address in a browser also tells whether the database works.
+    $db = Db::connect($config);
+
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         respond(405, ['error' => 'post_only', 'message' => 'The Voucherie server is running. Enter its address in the app.']);
     }
@@ -62,7 +65,7 @@ try {
         throw new ApiError(400, 'bad_json');
     }
 
-    $api = new Api(Db::connect($config), $config, $_SERVER['REMOTE_ADDR'] ?? '');
+    $api = new Api($db, $config, $_SERVER['REMOTE_ADDR'] ?? '');
     respond(200, $api->handle((string)($_GET['a'] ?? ''), $input, $_SERVER['HTTP_X_AUTH_TOKEN'] ?? ''));
 } catch (ApiError $e) {
     respond($e->status, ['error' => $e->getMessage()] + $e->extra);

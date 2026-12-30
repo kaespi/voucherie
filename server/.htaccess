@@ -1,5 +1,4 @@
-Options -Indexes
 DirectoryIndex index.php
-<FilesMatch "\.(sqlite|sql|md|log)$|^config">
+<FilesMatch "(\.(sqlite|sql|md|log)$|^config)">
     Require all denied
 </FilesMatch>

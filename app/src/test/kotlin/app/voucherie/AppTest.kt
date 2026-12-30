@@ -19,6 +19,9 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
@@ -221,6 +224,27 @@ class AppTest {
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(minutes))
             ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
             assertEquals("after $minutes minutes", locked, model.locked)
+        }
+    }
+
+    @Test
+    fun `save button stays clear of navigation bar and keyboard`() {
+        waitFor("No coupons yet")
+        tapIcon("Add coupon")
+        fun bottomOfSave() = ui.onNode(hasText("Save") and hasClickAction()).fetchSemanticsNode().boundsInWindow.bottom
+        fun insets(keyboard: Int) = ui.runOnUiThread {
+            val bars = Insets.of(0, 80, 0, 126)
+            val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard)).setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0).build()
+            ViewCompat.dispatchApplyWindowInsets(ui.activity.window.decorView, insets)
+        }
+        val height = ui.activity.window.decorView.height
+        for (keyboard in listOf(0, 900, 0)) {
+            insets(keyboard)
+            ui.waitForIdle()
+            val limit = height - maxOf(126, keyboard)
+            assertTrue("keyboard $keyboard: ${bottomOfSave()} should be just above $limit", bottomOfSave() in limit - 60f..limit.toFloat())
+            assertTrue(ui.onNodeWithText("Add coupon").fetchSemanticsNode().boundsInWindow.top >= 80)
         }
     }
 

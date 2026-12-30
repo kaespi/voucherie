@@ -1,8 +1,8 @@
 package app.voucherie.ui
 
-import android.app.Activity
 import android.graphics.Bitmap
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -227,6 +227,7 @@ fun CodeScreen(model: MainViewModel, coupon: Coupon) {
     // A photo may be enlarged beyond the screen, a drawn code would only become unreadable.
     val range = if (image) 0.3f..3f else 0.3f..1f
     FullBrightness()
+    StatusBarIcons(dark = true)
 
     Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -274,7 +275,7 @@ fun CodeScreen(model: MainViewModel, coupon: Coupon) {
 
 @Composable
 private fun FullBrightness() {
-    val window = (LocalContext.current as? Activity)?.window ?: return
+    val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
         fun setBrightness(value: Float) { window.attributes = window.attributes.apply { screenBrightness = value } }
         setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL)

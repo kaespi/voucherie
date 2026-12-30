@@ -186,6 +186,7 @@ private fun rememberCamera(useCase: Int): LifecycleCameraController {
 
 @Composable
 private fun CameraFrame(controller: LifecycleCameraController, hint: String, onBack: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    StatusBarIcons(dark = false)
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var torch by remember { mutableStateOf(false) }
@@ -231,6 +232,7 @@ fun CropScreen(picture: Bitmap, onBack: () -> Unit, onDone: (CropResult) -> Unit
     var contrast by remember(picture) { mutableFloatStateOf(0f) }
     var working by remember(picture) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    StatusBarIcons(dark = false)
 
     LaunchedEffect(picture) { original = withContext(Dispatchers.Default) { Pictures.toPixels(picture) } }
     LaunchedEffect(original, blackAndWhite, brightness, contrast) {
@@ -288,8 +290,11 @@ private fun finish(image: PixelImage, crop: Rect, blackAndWhite: Boolean, bright
     val height = (crop.height * image.height).roundToInt().coerceIn(1, image.height - top)
     val cut = image.crop(left, top, width, height)
     val improved = cut.improved(blackAndWhite, brightness, contrast)
-    // If the frame was drawn too tightly, the code may still be readable in the whole picture.
-    val code = Codes.read(improved) ?: Codes.read(cut) ?: Codes.read(image)
+    // Smaller copies are read much faster and just as well.
+    fun read(source: PixelImage, side: Int) = Codes.read(Pictures.toPixels(Pictures.shrink(Pictures.toBitmap(source), side)))
+    val code = read(cut, 1600)
+        ?: (if (blackAndWhite || improved === cut) null else read(improved, 1600)) // reading tries black and white by itself
+        ?: read(image, 1200) // if the frame was drawn too tightly, the code may still be readable in the whole picture
     return CropResult(Pictures.encode(improved, blackAndWhite), code)
 }
 

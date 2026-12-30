@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -40,8 +41,8 @@ import app.voucherie.core.Coupon
 fun App(model: MainViewModel) {
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(context.getString(it)) } }
+    val resources = LocalResources.current
+    LaunchedEffect(model, resources) { model.messages.collect { snackbar.showSnackbar(resources.getString(it)) } }
 
     Box(Modifier.fillMaxSize()) {
         if (model.loadFailed) {
