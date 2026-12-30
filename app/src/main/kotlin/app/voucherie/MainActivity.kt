@@ -13,12 +13,14 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.voucherie.ui.App
 import app.voucherie.ui.LockScreen
 import app.voucherie.ui.VoucherieTheme
 
 class MainActivity : FragmentActivity() {
-    private val model: MainViewModel by viewModels()
+    private val model: MainViewModel by viewModels { viewModelFactory { initializer { MainViewModel(voucherie) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

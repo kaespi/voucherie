@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -50,16 +52,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.voucherie.R
 import app.voucherie.core.CodeFormat
@@ -143,6 +154,9 @@ fun ConfirmDialog(title: String, text: String, confirm: String, onDismiss: () ->
     )
 }
 
+/** Fixed, so that dialogs do not change their width while something is typed. */
+val INPUT_DIALOG_WIDTH = 320.dp
+
 /** Asks for one line of text. */
 @Composable
 fun TextDialog(
@@ -162,6 +176,7 @@ fun TextDialog(
     var value by if (password) remember { mutableStateOf(initial) } else rememberSaveable { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.width(INPUT_DIALOG_WIDTH),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -226,21 +241,21 @@ fun CodeImage(matrix: CodeMatrix, format: CodeFormat, modifier: Modifier = Modif
 }
 
 /** A ticket with two round notches, [stub] from the right edge. */
-class TicketShape(private val stub: androidx.compose.ui.unit.Dp) : androidx.compose.ui.graphics.Shape {
-    override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+class TicketShape(private val stub: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
         with(density) {
-            val corner = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
+            val corner = CornerRadius(14.dp.toPx())
             val notch = 7.dp.toPx()
-            val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) size.width - stub.toPx() else stub.toPx()
-            val body = androidx.compose.ui.graphics.Path().apply {
-                addRoundRect(androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), corner))
+            val x = if (layoutDirection == LayoutDirection.Ltr) size.width - stub.toPx() else stub.toPx()
+            val body = Path().apply {
+                addRoundRect(RoundRect(Rect(Offset.Zero, size), corner))
             }
-            val holes = androidx.compose.ui.graphics.Path().apply {
+            val holes = Path().apply {
                 addOval(Rect(Offset(x, 0f), notch))
                 addOval(Rect(Offset(x, size.height), notch))
             }
-            androidx.compose.ui.graphics.Outline.Generic(
-                androidx.compose.ui.graphics.Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, body, holes),
+            Outline.Generic(
+                Path.combine(PathOperation.Difference, body, holes),
             )
         }
 }
@@ -257,7 +272,7 @@ fun LockScreen(onUnlock: () -> Unit) {
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier, icon: @Composable (() -> Unit)? = null, action: @Composable (() -> Unit)? = null) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
-        androidx.compose.foundation.layout.Row(
+        Row(
             Modifier.padding(PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {

@@ -1,5 +1,6 @@
 package app.voucherie.core
 
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -35,8 +36,8 @@ object Reminders {
 
     /** Forgets reminders of coupons that are gone or whose expiry date changed. */
     fun prune(handled: Set<String>, coupons: List<Coupon>): Set<String> {
-        val alive = coupons.mapNotNull { c -> c.data.expiryDate?.let { "${c.id}|$it|" } }.toSet()
-        return handled.filterTo(mutableSetOf()) { it.substringBeforeLast('|') + "|" in alive }
+        val alive = coupons.mapNotNull { c -> c.data.expiryDate?.let { prefix(c.id, it) } }.toSet()
+        return handled.filterTo(mutableSetOf()) { it.substringBefore('|') in alive }
     }
 
     /** The next moment to check, once a day at the chosen time. */
@@ -45,5 +46,9 @@ object Reminders {
         return if (today.isAfter(now)) today else now.toLocalDate().plusDays(1).atTime(settings.time).atZone(now.zone as ZoneId)
     }
 
-    private fun key(id: String, expiry: LocalDate, daysBefore: Int) = "$id|$expiry|$daysBefore"
+    private fun key(id: String, expiry: LocalDate, daysBefore: Int) = "${prefix(id, expiry)}|$daysBefore"
+
+    /** Hashed, because these keys are stored outside the encrypted data. */
+    private fun prefix(id: String, expiry: LocalDate) =
+        MessageDigest.getInstance("SHA-256").digest("$id|$expiry".toByteArray()).copyOf(16).b64()
 }

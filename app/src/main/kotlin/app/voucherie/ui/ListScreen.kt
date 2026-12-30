@@ -91,7 +91,7 @@ fun ListScreen(model: MainViewModel, state: AppState) {
     Scaffold(
         topBar = { TopBar(model, state) },
         floatingActionButton = {
-            ExtendedFloatingActionButton({ model.edit(null) }, icon = { Icon(Icons.Default.Add, null) }, text = { Text(str(R.string.add_coupon)) })
+            ExtendedFloatingActionButton({ Text(str(R.string.add_coupon)) }, { Icon(Icons.Default.Add, str(R.string.add_coupon)) }, { model.edit(null) })
         },
     ) { padding ->
         val list: @Composable () -> Unit = {
@@ -251,7 +251,7 @@ private fun CouponCard(coupon: Coupon, groupName: String?, onClick: () -> Unit) 
                 if (amount != null) {
                     Text(amount.toPlainString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (expired) muted else MaterialTheme.colorScheme.primary, maxLines = 1)
                     data.currency?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = muted) }
-                } else {
+                } else if (data.code.isNotEmpty() || data.imageId != null) {
                     Icon(Icons.Outlined.QrCode2, null, tint = MaterialTheme.colorScheme.outlineVariant)
                 }
             }

@@ -262,7 +262,7 @@ fun CropScreen(picture: Bitmap, onBack: () -> Unit, onDone: (CropResult) -> Unit
         ) {
             FilterChip(blackAndWhite, { blackAndWhite = !blackAndWhite }, { Text(str(R.string.black_and_white)) })
             Adjust(str(R.string.brightness), brightness) { brightness = it }
-            if (!blackAndWhite) Adjust(str(R.string.contrast), contrast) { contrast = it }
+            Adjust(str(R.string.contrast), contrast, enabled = !blackAndWhite) { contrast = it }
             Button(
                 {
                     val image = original ?: return@Button
@@ -294,10 +294,10 @@ private fun finish(image: PixelImage, crop: Rect, blackAndWhite: Boolean, bright
 }
 
 @Composable
-private fun Adjust(label: String, value: Float, onChange: (Float) -> Unit) {
+private fun Adjust(label: String, value: Float, enabled: Boolean = true, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(96.dp))
-        Slider(value, onChange, Modifier.weight(1f).semantics { contentDescription = label }, valueRange = -1f..1f)
+        Slider(value, onChange, Modifier.weight(1f).semantics { contentDescription = label }, enabled, valueRange = -1f..1f)
     }
 }
 

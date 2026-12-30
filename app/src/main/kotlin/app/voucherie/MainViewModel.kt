@@ -1,13 +1,12 @@
 package app.voucherie
 
-import android.app.Application
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import app.voucherie.core.Amounts
 import app.voucherie.core.ApiException
 import app.voucherie.core.CodeFormat
@@ -84,8 +83,7 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
     val changed get() = newImage != null || initial != (toData() to vaultId)
 }
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application.voucherie
+class MainViewModel(private val app: VoucherieApp) : ViewModel() {
     val settings = app.settings
     val repository = app.repository
     val reminders = app.reminders
@@ -102,10 +100,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var loadFailed by mutableStateOf(false)
         private set
 
+    /** Coupon that is about to get a new id, so its screen must not close when the old one disappears. */
+    var moving by mutableStateOf<String?>(null)
+        private set
+
     /** Shown once after creating an account or a new recovery code. */
     var recoveryCode by mutableStateOf<String?>(null)
 
-    var locked by mutableStateOf(settings.appLock && MainActivity.canLock(application))
+    var locked by mutableStateOf(settings.appLock && MainActivity.canLock(app))
     var leftAt: Long? = null
 
     private val messageChannel = Channel<Int>(Channel.BUFFERED)
@@ -220,9 +222,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun move(coupon: Coupon, vaultId: String) = change {
-        val id = repository.save(coupon.id, vaultId, coupon.data)
-        val index = stack.indexOf(Screen.Detail(coupon.id))
-        if (index >= 0) stack[index] = Screen.Detail(id)
+        moving = coupon.id
+        try {
+            val id = repository.save(coupon.id, vaultId, coupon.data)
+            val index = stack.indexOf(Screen.Detail(coupon.id))
+            if (index >= 0) stack[index] = Screen.Detail(id)
+        } finally {
+            moving = null
+        }
     }
 
     fun setAmount(coupon: Coupon, amount: String) = change { repository.update(coupon.id) { it.copy(amount = amount) } }

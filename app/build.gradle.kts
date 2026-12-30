@@ -46,7 +46,16 @@ android {
     }
     buildFeatures.compose = true
     packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/pqc/**")
-    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+            it.setForkEvery(1) // Robolectric cannot load two Android versions into one process reliably
+            it.maxHeapSize = "2g"
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            it.environment("VOUCHERIE_SERVER_DIR", rootDir.resolve("server").path)
+        }
+    }
 }
 
 kotlin.compilerOptions.jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

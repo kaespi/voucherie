@@ -1,9 +1,13 @@
 package app.voucherie.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,11 +27,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.voucherie.MainViewModel
 import app.voucherie.R
 import app.voucherie.Screen
+import app.voucherie.core.AppState
+import app.voucherie.core.Coupon
 
 @Composable
 fun App(model: MainViewModel) {
@@ -46,8 +53,8 @@ fun App(model: MainViewModel) {
             rememberSaveableStateHolder().SaveableStateProvider(screen.toString()) {
                 when (screen) {
                     Screen.CouponList -> ListScreen(model, state)
-                    is Screen.Detail -> CouponOrBack(model, state.coupons.find { it.id == screen.id }) { DetailScreen(model, state, it) }
-                    is Screen.Code -> CouponOrBack(model, state.coupons.find { it.id == screen.id }) { CodeScreen(model, it) }
+                    is Screen.Detail -> CouponOrBack(model, screen.id, state) { DetailScreen(model, state, it) }
+                    is Screen.Code -> CouponOrBack(model, screen.id, state) { CodeScreen(model, it) }
                     Screen.Edit -> model.form?.let { EditScreen(model, state, it) }
                     Screen.Groups -> GroupsScreen(model, state)
                     is Screen.Invite -> InviteScreen(model, screen.groupId)
@@ -57,14 +64,16 @@ fun App(model: MainViewModel) {
             }
         }
         model.recoveryCode?.let { code -> RecoveryCodeDialog(code) { model.recoveryCode = null } }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        // Above the buttons at the bottom of most screens, so that a message never blocks them.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 72.dp))
     }
 }
 
 /** The coupon may disappear at any time, because someone else redeemed it. */
 @Composable
-private fun CouponOrBack(model: MainViewModel, coupon: app.voucherie.core.Coupon?, content: @Composable (app.voucherie.core.Coupon) -> Unit) {
-    if (coupon != null) content(coupon) else LaunchedEffect(Unit) { model.back() }
+private fun CouponOrBack(model: MainViewModel, id: String, state: AppState, content: @Composable (Coupon) -> Unit) {
+    val coupon = state.coupons.find { it.id == id }
+    if (coupon != null) content(coupon) else if (model.moving != id) LaunchedEffect(Unit) { model.back() }
 }
 
 @Composable
@@ -88,7 +97,7 @@ private fun RecoveryCodeDialog(code: String, onDone: () -> Unit) {
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         title = { Text(str(R.string.recovery_title)) },
         text = {
-            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(androidx.compose.ui.unit.Dp(16f))) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(str(R.string.recovery_text))
                 SelectionContainer {
                     Text(code.chunked(20).joinToString("\n") { it.trimEnd('-') }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
