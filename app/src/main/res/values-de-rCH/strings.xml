@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of values-de that contain an ß, which is not used in Switzerland. All others are taken from there. -->
+<resources>
+    <string name="size">Grösse</string>
+    <string name="black_and_white">Schwarzweiss</string>
+    <string name="allow_updates">Android fragt dich vor jedem Update, ausser du erlaubst Voucherie, Apps zu installieren. Voucherie installiert nur sich selbst.</string>
+    <string name="invite_check">Nimm nur an, wenn du davon weisst. Das ist der Sicherheitscode von %1$s:</string>
+    <string name="error_document_too_large">Diese Datei ist zu gross. Dokumente können bis zu 5 MB haben.</string>
+</resources>

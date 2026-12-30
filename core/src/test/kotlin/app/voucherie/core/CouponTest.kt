@@ -59,6 +59,38 @@ class CouponTest {
     }
 
     @Test
+    fun `percentages are whole numbers`() {
+        fun percent(text: String) = Amounts.parsePercentage(text)?.toPlainString()
+        assertEquals("20", percent("20"))
+        assertEquals("20", percent("20.00"))
+        assertEquals("100", percent(" 100 % "))
+        for (bad in listOf("0", "101", "12.5", "-5", "x", "")) assertNull(bad, percent(bad))
+        assertEquals("20%", Amounts.format("20.00".toBigDecimal(), "%"))
+        assertEquals("100%", Amounts.format("100".toBigDecimal(), "%"))
+        assertEquals("not rounded, that would be a wrong discount", "12.5%", Amounts.format("12.50".toBigDecimal(), "%"))
+        assertEquals("CHF 20.00", Amounts.format("20".toBigDecimal(), "CHF"))
+    }
+
+    @Test
+    fun `percentages are found, and sorted after money`() {
+        fun of(title: String, amount: String?, currency: String?) = Coupon(title, "v", CouponData(title, amount = amount, currency = currency))
+        val list = listOf(of("a", null, null), of("b", "20", "%"), of("c", "50.00", "CHF"), of("d", "5.00", "EUR"), of("e", "10", "%"))
+        assertEquals("dceba", list.query(ListQuery(sortBy = SortBy.AMOUNT)).joinToString("") { it.id })
+        assertEquals("cdbea", list.query(ListQuery(sortBy = SortBy.AMOUNT, descending = true)).joinToString("") { it.id })
+        assertEquals("b", list.query(ListQuery("20%")).single().id)
+    }
+
+    @Test
+    fun `fields of newer versions survive a merge`() {
+        fun data(text: String) = CouponData.decode(text.toByteArray())
+        val base = data("""{"title":"A","x":1,"y":1}""")
+        val merged = mergeCoupons(base, base.copy(title = "B"), data("""{"title":"A","x":2,"y":1,"z":[3]}"""))
+        assertFalse(merged.conflict)
+        assertEquals(data("""{"title":"B","x":2,"y":1,"z":[3]}"""), merged.data)
+        assertEquals(merged.data, CouponData.decode(merged.data.encode()))
+    }
+
+    @Test
     fun `merges edits to different fields`() {
         val base = coffee.data
         val merged = mergeCoupons(base, base.copy(title = "Cafe"), base.copy(amount = "6.00"))

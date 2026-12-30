@@ -39,6 +39,10 @@ data class AppState(
     val invites: List<Invite> = emptyList(),
     val account: AccountInfo? = null,
     val resetRequest: ResetRequest? = null,
+    /** Coupons that this version of the app cannot read, probably because they were saved by a newer one. They are kept. */
+    val unreadable: Int = 0,
+    /** Coupons with changes that exist on this phone only. */
+    val unsent: Int = 0,
     val syncing: Boolean = false,
     val syncError: Exception? = null,
 ) {
@@ -65,6 +69,9 @@ class ContactCode(val username: String, val publicKey: ByteArray) {
 data class Contact(val userId: Long, val username: String, val publicKey: ByteArray, val verified: Boolean) {
     val safetyCode: String get() = Crypto.safetyCode(username, publicKey)
 }
+
+/** Continuing would erase coupons that this version of the app cannot read. */
+class UnreadableCoupons : Exception("Some coupons cannot be read")
 
 /** The key the server gave us for someone is not the one confirmed earlier: possible attack. */
 class KeyMismatch(val username: String) : Exception("Key of $username does not match")
@@ -95,6 +102,8 @@ class Repository(
     private lateinit var account: Account
     private var vaults = emptyMap<String, Vault>()
     private val entries = LinkedHashMap<String, Entry>()
+    private val unreadable = LinkedHashMap<String, ItemRecord>()
+    private var cleanUp = false
     private var ownFolders = emptyList<String>()
     private var invites = emptyList<RemoteInvite>()
     private var resetRequest: ResetRequest? = null
@@ -107,6 +116,7 @@ class Repository(
     suspend fun reset() = withContext(io) {
         lock.withLock {
             store.transaction { startFresh() }
+            deleteUnusedFiles()
             publish()
         }
     }
@@ -116,8 +126,9 @@ class Repository(
         lock.withLock {
             if (!::account.isInitialized) loadFromStore()
             try {
-                store.transaction(block)
+                store.transaction(block).also { deleteUnusedFiles() }
             } catch (e: Throwable) {
+                cleanUp = false
                 loadFromStore() // the transaction was rolled back, so memory has to follow
                 throw e
             } finally {
@@ -129,7 +140,9 @@ class Repository(
     private fun loadFromStore() {
         val stored = store.getValue(KEY_ACCOUNT)
         if (stored == null) {
+            if (store.loadItems().isNotEmpty()) throw GeneralSecurityException("Coupons without their key") // never start over by itself
             store.transaction { startFresh() }
+            deleteUnusedFiles()
             return
         }
         account = json.decodeFromString(Account.serializer(), deviceKey.unwrap(stored.unb64()).decodeToString())
@@ -140,16 +153,21 @@ class Repository(
         }.orEmpty()
         resetRequest = store.getValue(KEY_RESET)?.let { json.decodeFromString(ResetRequest.serializer(), deviceKey.unwrap(it.unb64()).decodeToString()) }
         entries.clear()
-        for (record in store.loadItems()) decode(record)?.let { entries[record.id] = it }
+        unreadable.clear()
+        for (record in store.loadItems()) {
+            val entry = decode(record)
+            if (entry != null) entries[record.id] = entry else unreadable[record.id] = record
+        }
     }
 
     /** A new, empty, offline account. */
     private fun startFresh() {
         store.loadItems().forEach { store.removeItem(it.id) }
-        store.fileIds().forEach(store::deleteFile)
+        cleanFiles()
         store.putValue(KEY_TRUSTED, null)
         saveResetRequest(null)
         entries.clear()
+        unreadable.clear()
         invites = emptyList()
         val vaultId = Crypto.newId()
         saveAccount(Account(Crypto.newKey().b64(), Crypto.randomBytes(Crypto.KEY_SIZE).b64(), vaultId))
@@ -178,6 +196,8 @@ class Repository(
                 },
                 account = account.username?.let { AccountInfo(it, account.serverUrl!!, account.signedOut, account.publicKey, account.email) },
                 resetRequest = resetRequest,
+                unreadable = unreadable.values.count { !it.delete },
+                unsent = coupons.count { it.pending } + unreadable.values.count { it.draft != null && !it.delete },
             )
         }
     }
@@ -255,11 +275,13 @@ class Repository(
 
     private fun insert(record: ItemRecord) {
         entries[record.id] = decode(record) ?: throw GeneralSecurityException("Cannot read back coupon")
+        unreadable.remove(record.id)
         store.putItem(record)
     }
 
     private fun remove(id: String) {
         entries.remove(id)
+        unreadable.remove(id)
         store.removeItem(id)
     }
 
@@ -274,7 +296,13 @@ class Repository(
         return fileId
     }
 
-    private fun cleanFiles() {
+    /** Only once the transaction is complete: files do not come back if it is rolled back. */
+    private fun cleanFiles() { cleanUp = true }
+
+    private fun deleteUnusedFiles() {
+        if (!cleanUp) return
+        cleanUp = false
+        if (unreadable.isNotEmpty()) return // one of the files may belong to them
         // Files of coupons being moved stay until the move has reached the server.
         val used = entries.values.flatMapTo(mutableSetOf()) { entry ->
             FileKind.entries.flatMap { kind -> listOfNotNull(kind.of(entry.data), entry.base?.let(kind.of)) }
@@ -352,12 +380,20 @@ class Repository(
             return@network
         }
         check(current.username == null) { "Sign out first" }
+        if (locked { unreadable.isNotEmpty() }) throw UnreadableCoupons()
         val privateKey = Crypto.decrypt(accountKey, answer.wrappedPrivateKey.unb64(), "private-key")
         val remote = ApiClient(url, answer.token).call("sync", SyncAnswer.serializer())
         val privateVault = remote.vaults.single { it.kind == "private" }
 
         val existing = locked { entries.values.filterNot { it.record.delete }.map { it.record.id to it.data } }
-            .map { (id, data) -> Triple(data, image(id), document(id)) }
+            .map { (id, data) ->
+                val image = image(id)
+                val document = document(id)
+                // Something is there, but cannot be read. Going on would delete it.
+                fun lost(fileId: String?, content: ByteArray?) = content == null && fileId != null && store.readFile(fileId) != null
+                if (lost(data.imageId, image) || lost(data.document?.id, document)) throw UnreadableCoupons()
+                Triple(data, image, document)
+            }
         locked {
             val folders = ownFolders
             startFresh()
@@ -636,10 +672,13 @@ class Repository(
             if (entry.record.baseRev == 0 && !entry.record.delete) rescue(entry)
             remove(entry.record.id)
         }
-        saveVaults(
-            answer.vaults.map { VaultRecord(it.id, it.kind == "private", it.owned, it.wrappedKey, it.nameBlob, it.seq, it.members) },
-        )
-        answer.items.forEach(::applyRemoteItem)
+        unreadable.values.filter { it.vaultId in gone && it.baseRev > 0 }.forEach { remove(it.id) }
+        val before = vaults.mapValues { it.value.record.seq }
+        val records = answer.vaults.map { VaultRecord(it.id, it.kind == "private", it.owned, it.wrappedKey, it.nameBlob, it.seq, it.members) }
+        saveVaults(records)
+        val notUnderstood = answer.items.filterNot(::applyRemoteItem).map { it.vaultId }.toSet()
+        // Have them sent again until the app has been updated and can read them.
+        if (notUnderstood.isNotEmpty()) saveVaults(records.map { if (it.id in notUnderstood) it.copy(seq = before[it.id] ?: 0) else it })
         cleanFiles()
     }
 
@@ -657,17 +696,32 @@ class Repository(
         entries.values.filter { it.record.deleteAfter == old.id }.forEach { insert(it.record.copy(deleteAfter = id)) }
     }
 
-    private fun applyRemoteItem(item: RemoteItem) {
+    /** @return false if the coupon could not be taken over, because this version of the app does not understand it */
+    private fun applyRemoteItem(item: RemoteItem): Boolean {
         val mine = entries[item.id]
-        if (item.deleted) return remove(item.id)
+        if (item.deleted) {
+            remove(item.id)
+            return true
+        }
+        val hidden = unreadable[item.id]
         // Our own upload coming back, or a server trying to pass off an old version as new.
-        if (item.rev <= (mine?.record?.baseRev ?: 0)) return
-        if (mine != null && mine.record.vaultId != item.vaultId) return
+        if (item.rev <= ((mine?.record ?: hidden)?.baseRev ?: 0)) return true
+        if (mine != null && mine.record.vaultId != item.vaultId) return true
         val base = ItemRecord(item.id, item.vaultId, item.rev, item.blob, updatedBy = item.updatedBy)
-        val theirs = decode(base)?.data ?: return // damaged or forged: keep what we have
-        if (mine == null) return insert(base)
+        val theirs = decode(base)?.data
+        if (theirs == null || hidden?.draft != null) { // from a newer app, damaged or forged: keep what we have
+            if (mine != null || hidden?.draft != null) return false
+            unreadable[item.id] = base
+            store.putItem(base)
+            return true
+        }
+        if (mine == null) {
+            insert(base)
+            return true
+        }
         if (mine.record.draft == null) {
-            return insert(base.copy(delete = mine.record.delete, deleteAfter = mine.record.deleteAfter, needsReview = mine.record.needsReview))
+            insert(base.copy(delete = mine.record.delete, deleteAfter = mine.record.deleteAfter, needsReview = mine.record.needsReview))
+            return true
         }
         val merged = mergeCoupons(mine.base, mine.data, theirs)
         insert(
@@ -678,6 +732,7 @@ class Repository(
                 needsReview = mine.record.needsReview || merged.conflict,
             ),
         )
+        return true
     }
 
     private suspend fun upload(api: ApiClient, id: String) {
@@ -689,7 +744,7 @@ class Repository(
             if (record.draft == null || record.delete) return
             val rev = record.baseRev + 1
             val key = locked { vaults[record.vaultId]?.key } ?: return
-            val blob = Crypto.encrypt(key, encodeCoupon(entry.data), itemContext(record.vaultId, id, rev)).b64()
+            val blob = Crypto.encrypt(key, entry.data.encode(), itemContext(record.vaultId, id, rev)).b64()
             val imageId = entry.data.imageId
             val documentId = entry.data.document?.id
             try {
@@ -831,12 +886,12 @@ class Repository(
 
     private fun decode(record: ItemRecord): Entry? = try {
         val key = vaults.getValue(record.vaultId).key
-        val base = record.baseBlob?.let { decodeCoupon(Crypto.decrypt(key, it.unb64(), itemContext(record.vaultId, record.id, record.baseRev))) }
+        val base = record.baseBlob?.let { CouponData.decode(Crypto.decrypt(key, it.unb64(), itemContext(record.vaultId, record.id, record.baseRev))) }
         val draft = record.draft?.let {
             val bytes = Crypto.decrypt(key, it.unb64(), draftContext(record.vaultId, record.id))
             // Edited by version 1.0, which lost the document without the user knowing.
             val knowsDocuments = "document" in json.parseToJsonElement(bytes.decodeToString()).jsonObject
-            decodeCoupon(bytes).let { data -> if (knowsDocuments) data else data.copy(document = base?.document) }
+            CouponData.decode(bytes).let { data -> if (knowsDocuments) data else data.copy(document = base?.document) }
         }
         Entry(record, draft ?: base ?: throw GeneralSecurityException("Empty coupon"), base)
     } catch (_: GeneralSecurityException) {
@@ -848,10 +903,8 @@ class Repository(
     }
 
     private fun encryptDraft(vaultId: String, id: String, data: CouponData) =
-        Crypto.encrypt(vaults.getValue(vaultId).key, encodeCoupon(data), draftContext(vaultId, id)).b64()
+        Crypto.encrypt(vaults.getValue(vaultId).key, data.encode(), draftContext(vaultId, id)).b64()
 
-    private fun encodeCoupon(data: CouponData) = json.encodeToString(CouponData.serializer(), data).toByteArray()
-    private fun decodeCoupon(bytes: ByteArray) = json.decodeFromString(CouponData.serializer(), bytes.decodeToString())
 
     // The revision is part of the context, so the server cannot present an old version as the latest.
     private fun itemContext(vaultId: String, id: String, rev: Int) = "item|$vaultId|$id|$rev"

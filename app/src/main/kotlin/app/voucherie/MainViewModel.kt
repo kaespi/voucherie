@@ -20,15 +20,16 @@ import app.voucherie.core.KeyMismatch
 import app.voucherie.core.ListQuery
 import app.voucherie.core.NewDocument
 import app.voucherie.core.SortBy
+import app.voucherie.core.UnreadableCoupons
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.security.GeneralSecurityException
-import java.time.LocalDate
 
 enum class AccountMode { REGISTER, SIGN_IN, FORGOT }
 
@@ -50,7 +51,7 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
     private val original = coupon?.data
     var title by mutableStateOf(original?.title.orEmpty())
     var description by mutableStateOf(original?.description.orEmpty())
-    var amount by mutableStateOf(original?.amount.orEmpty())
+    var amount by mutableStateOf(original?.amountValue?.takeIf { original.isPercentage }?.let { Amounts.format(it, Amounts.PERCENT).removeSuffix(Amounts.PERCENT) } ?: original?.amount.orEmpty())
     var currency by mutableStateOf(original?.currency ?: defaultCurrency)
     var expires by mutableStateOf(original?.expiryDate)
     var code by mutableStateOf(original?.code.orEmpty())
@@ -96,13 +97,19 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
     /** The code was recognised as text, where a Q is easily mistaken for an O. Bar and QR codes do not have that problem. */
     val codeUncertain get() = codeFormat == null && code.isNotBlank() && code == scanned?.draft?.code
 
-    val amountValid get() = amount.isBlank() || Amounts.parse(amount) != null
+    val percentage get() = currency.trim() == Amounts.PERCENT
+    private val value get() = if (percentage) Amounts.parsePercentage(amount) ?: unusualPercentage() else Amounts.parse(amount)
+
+    /** Up to version 1.4, anything could be entered. Such a coupon can still be edited. */
+    private fun unusualPercentage() = original?.takeIf { it.isPercentage }?.amountValue?.takeIf { it.compareTo(Amounts.parse(amount) ?: return null) == 0 }
+    val amountValid get() = amount.isBlank() || value != null
     val codeValid get() = code.isBlank() || codeFormat?.let { Codes.draw(code.trim(), it) != null } ?: true
     val valid get() = title.isNotBlank() && amountValid && codeValid
 
     fun toData(): CouponData {
-        val value = Amounts.parse(amount)?.toPlainString()
-        return CouponData(
+        val value = value?.toPlainString()
+        // Based on the original, because it may contain things that only a newer version of the app knows.
+        return (original ?: CouponData("")).copy(
             title = title.trim(),
             description = description.trim(),
             amount = value,
@@ -131,6 +138,9 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
     var form by mutableStateOf<EditForm?>(null)
         private set
     var query by mutableStateOf(ListQuery(sortBy = settings.sortBy, descending = settings.sortDescending))
+
+    var compact by mutableStateOf(settings.compactList)
+        private set
 
     /** Something is running that the user has to wait for. */
     var busy by mutableStateOf(false)
@@ -275,6 +285,11 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
         settings.sortDescending = query.descending
     }
 
+    fun showCompact(compact: Boolean) {
+        this.compact = compact
+        settings.compactList = compact
+    }
+
     fun edit(coupon: Coupon?) {
         form = EditForm(coupon, settings.currency, query.folder.orEmpty(), state.value.privateVaultId)
         open(Screen.Edit)
@@ -328,7 +343,7 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
         run(wait = true) {
             val data = form.toData()
             val id = repository.save(form.id, form.vaultId, data, form.newImage, form.newDocument)
-            data.currency?.let { settings.currency = it }
+            data.currency?.takeIf { it != Amounts.PERCENT }?.let { settings.currency = it }
             this.form = null
             showOnly(Screen.Detail(id))
             if (state.value.account != null) SyncWorker.requestNow(app)
@@ -425,9 +440,11 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
                 "not_configured" -> R.string.error_not_configured
                 "https_required" -> R.string.error_https_required
                 "unknown_action", "server_outdated" -> R.string.error_server_outdated
+                "database_newer" -> R.string.error_database_newer
                 "vault_full", "too_large" -> R.string.error_too_large
                 else -> R.string.error_server
             }
+            is UnreadableCoupons -> R.string.error_unreadable
             is KeyMismatch -> R.string.error_key_mismatch
             is InvalidServerAddress -> R.string.error_server_address
             is InvalidEmail -> R.string.error_bad_email

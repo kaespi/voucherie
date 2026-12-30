@@ -79,6 +79,8 @@ The confirmed key is remembered, and a later change is refused.
   update only if it is signed with the same key as the installed app, and is not older. Somebody who takes over the GitHub
   repository can therefore not distribute an app of their own, **unless they also get the signing key**, which the release workflow
   uses. Protect the GitHub account with two-factor authentication.
+- Coupons that the app cannot read are never deleted by it, for example those saved by a newer version. It tells you about them,
+  and they appear after the update.
 - The app lock guards the user interface. It does not take part in the encryption, because reminders have to
   be able to read expiration dates while the phone is in your pocket.
 

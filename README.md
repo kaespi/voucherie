@@ -4,7 +4,7 @@ An Android app for coupons and vouchers: photograph the code, get reminded befor
 at the checkout at full brightness, and share it with your family. Coupons are encrypted on the phone before they
 reach your server.
 
-- **Coupons** with store, description, optional amount and expiration date, and a QR code, bar code,
+- **Coupons** with store, description, optional amount (or discount in percent) and expiration date, and a QR code, bar code,
   photo or text code. Partly used vouchers can be reduced by the amount spent.
 - **Scan coupon**: photograph the whole coupon, and the form is filled in: name, description, amount, expiration date
   and code. The phone itself does the reading, without internet. Check the result before saving; doubtful values are
@@ -14,9 +14,10 @@ reach your server.
 - **Documents**: attach one PDF, picture or other file of up to 5 MB to each coupon. PDFs and pictures are shown
   inside the app, and a code in them is recognised.
 - **Checkout view**: white background, full brightness, adjustable size.
-- **Folders, search and sorting** by name, amount or expiration date.
+- **Folders, search and sorting** by name, amount or expiration date, and a **compact list** with one line per coupon.
 - **Reminders** two weeks and two days before expiration; days and time can be changed.
 - **Groups** to share coupons. Works offline; changes are exchanged when there is a connection.
+- **English and German**, as set on the phone or chosen in the app.
 
 ## Installing the app
 
@@ -51,6 +52,7 @@ MySQL must accept requests of 8 MB for large documents (`max_allowed_packet`). T
 **Updating:** upload the new files over the old ones, but keep your `config.php`. The database is upgraded on the
 next request. Update the server first, then the app on all phones: version 1.0 of the app cannot change coupons
 that have a document. When coming from version 1.2 or older, add `url`, `mail_from` and `reset_key` to `config.php`.
+All data are kept, but do not upload older files again after an update: they refuse to work with the upgraded database.
 
 Back up the database regularly, as with any other data. A copy of it does not reveal your coupons, **as long as the
 `reset_key` is not next to it**: keep a copy of `config.php` in a different place. If the key is lost, everything goes
@@ -109,6 +111,7 @@ Android only installs an update if it is signed with the same key as the install
 The tests in `core` start the real PHP server (`php` with `pdo_sqlite` and `openssl` must be installed) and let several
 simulated phones synchronise through it. Set `VOUCHERIE_TEST_DSN`, `VOUCHERIE_TEST_USER` and
 `VOUCHERIE_TEST_PASSWORD` to use an **empty** MySQL database instead. Its tables are dropped.
+`CompatibilityTest` makes sure that data from all versions since 1.4 stay readable after an update, on the phone and on the server.
 
 GitHub runs all tests, with SQLite and with MariaDB, for every pull request.
 

@@ -39,7 +39,8 @@ People in a group with you see your e-mail address (or user name) and the coupon
 Someone who controls the whole server could use the spare key to read your coupons. Choose a server that you trust.
 [How the data is protected](SECURITY.md) describes this in detail.
 
-The server also sees the IP address of your phone, as with any website, and its web host may log it. To prevent the
+The server also sees the IP address of your phone, as with any website, and its web host may log it. It is told the language of the
+app, for the e-mails, but does not store it. To prevent the
 guessing of passwords, Voucherie keeps a hash of it for a short time.
 
 Nothing is sold, or passed on to anyone else.

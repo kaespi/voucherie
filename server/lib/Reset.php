@@ -2,6 +2,13 @@
 declare(strict_types=1);
 defined('VOUCHERIE') or exit;
 
+/** The text in the language that the app or browser asks for. German is written without "ß", so that it suits all countries. */
+function inLanguage(string $english, string $german): string
+{
+    preg_match('/(?:^|,)\s*(en|de)\b/i', (string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), $found);
+    return strtolower($found[1] ?? 'en') === 'de' ? $german : $english;
+}
+
 /**
  * What is needed to reset a forgotten password by e-mail: the settings, the encryption of the spare
  * account keys, and the mails.
@@ -66,46 +73,63 @@ final class Reset
 
     public function mailConfirm(string $email, string $token): bool
     {
-        return $this->mail($email, 'Confirm your e-mail address',
-            "Hello,\n\nplease confirm that this is your e-mail address for Voucherie:\n\n" . $this->link('confirm', $token) .
+        $link = $this->link('confirm', $token);
+        return $this->mail($email, inLanguage('Confirm your e-mail address', 'Bestätige deine E-Mail-Adresse'), inLanguage(
+            "Hello,\n\nplease confirm that this is your e-mail address for Voucherie:\n\n$link" .
             "\n\nIf you forget your password, you can then reset it with a link sent to this address.\n" .
-            "The link above is valid for 7 days. If you do not use Voucherie, please ignore this message.\n");
+            "The link above is valid for 7 days. If you do not use Voucherie, please ignore this message.\n",
+            "Hallo\n\nBitte bestätige, dass das deine E-Mail-Adresse für Voucherie ist:\n\n$link" .
+            "\n\nWenn du dein Passwort vergisst, kannst du es dann mit einem Link an diese Adresse zurücksetzen.\n" .
+            "Der Link oben ist 7 Tage lang gültig. Wenn du Voucherie nicht verwendest, ignoriere bitte diese Nachricht.\n"));
     }
 
     public function mailReset(string $email, string $token): bool
     {
-        return $this->mail($email, 'Reset your password',
-            "Hello,\n\nopen this link on the phone where Voucherie is installed to set a new password:\n\n" . $this->link('reset', $token) .
+        $link = $this->link('reset', $token);
+        return $this->mail($email, inLanguage('Reset your password', 'Setze dein Passwort zurück'), inLanguage(
+            "Hello,\n\nopen this link on the phone where Voucherie is installed to set a new password:\n\n$link" .
             "\n\nIt is valid for one hour and works once. Do not pass it on: whoever has it can get at your coupons.\n" .
-            "If you did not ask for it, please ignore this message. Your password stays as it is.\n");
+            "If you did not ask for it, please ignore this message. Your password stays as it is.\n",
+            "Hallo\n\nÖffne diesen Link auf dem Telefon mit Voucherie, um ein neues Passwort zu setzen:\n\n$link" .
+            "\n\nEr ist eine Stunde lang gültig und funktioniert einmal. Gib ihn nicht weiter: Wer ihn hat, kommt an deine Gutscheine heran.\n" .
+            "Wenn du ihn nicht angefordert hast, ignoriere bitte diese Nachricht. Dein Passwort bleibt, wie es ist.\n"));
     }
 
     public function mailPasswordWasReset(string $email): bool
     {
-        return $this->mail($email, 'Your password was reset',
+        return $this->mail($email, inLanguage('Your password was reset', 'Dein Passwort wurde zurückgesetzt'), inLanguage(
             "Hello,\n\na new password was set for your Voucherie account with a link sent to this address.\n" .
             "Your phones have to sign in again.\n\nIf this was not you, someone can read your e-mail. Change the password of your\n" .
-            "mailbox first, and then reset the one of Voucherie.\n");
+            "mailbox first, and then reset the one of Voucherie.\n",
+            "Hallo\n\nFür dein Voucherie-Konto wurde mit einem Link an diese Adresse ein neues Passwort gesetzt.\n" .
+            "Deine Telefone müssen sich neu anmelden.\n\nWenn du das nicht warst, kann jemand deine E-Mails lesen. Ändere zuerst das Passwort\n" .
+            "deines Postfachs und setze danach jenes von Voucherie zurück.\n"));
     }
 
     public function mailDeletion(string $email, string $token): bool
     {
-        return $this->mail($email, 'Delete your account',
-            "Hello,\n\nopen this link to delete your Voucherie account and your private coupons from the server, forever:\n\n" .
-            $this->link('delete', $token) . "\n\nIt is valid for one hour. If you did not ask for it, please ignore this message.\n");
+        $link = $this->link('delete', $token);
+        return $this->mail($email, inLanguage('Delete your account', 'Lösche dein Konto'), inLanguage(
+            "Hello,\n\nopen this link to delete your Voucherie account and your private coupons from the server, forever:\n\n$link" .
+            "\n\nIt is valid for one hour. If you did not ask for it, please ignore this message.\n",
+            "Hallo\n\nÖffne diesen Link, um dein Voucherie-Konto und deine privaten Gutscheine endgültig vom Server zu löschen:\n\n$link" .
+            "\n\nEr ist eine Stunde lang gültig. Wenn du ihn nicht angefordert hast, ignoriere bitte diese Nachricht.\n"));
     }
 
     public function mailDeleted(string $email): bool
     {
-        return $this->mail($email, 'Your account was deleted',
-            "Hello,\n\nyour Voucherie account and your private coupons were deleted from the server.\n");
+        return $this->mail($email, inLanguage('Your account was deleted', 'Dein Konto wurde gelöscht'), inLanguage(
+            "Hello,\n\nyour Voucherie account and your private coupons were deleted from the server.\n",
+            "Hallo\n\nDein Voucherie-Konto und deine privaten Gutscheine wurden vom Server gelöscht.\n"));
     }
 
     public function mailAddressChanged(string $email): bool
     {
-        return $this->mail($email, 'Your e-mail address was changed',
+        return $this->mail($email, inLanguage('Your e-mail address was changed', 'Deine E-Mail-Adresse wurde geändert'), inLanguage(
             "Hello,\n\nyour Voucherie account now uses another e-mail address. Links to reset the password are no longer sent here.\n\n" .
-            "If this was not you, change your password in the app and set your address again.\n");
+            "If this was not you, change your password in the app and set your address again.\n",
+            "Hallo\n\nDein Voucherie-Konto verwendet jetzt eine andere E-Mail-Adresse. Links zum Zurücksetzen des Passworts kommen nicht mehr hierher.\n\n" .
+            "Wenn du das nicht warst, ändere dein Passwort in der App und setze deine Adresse neu.\n"));
     }
 
     /** From the configuration, never from the request: otherwise links could be made to lead to another server. */
@@ -119,10 +143,12 @@ final class Reset
     private function mail(string $to, string $subject, string $text): bool
     {
         $from = $this->config['mail_from'];
+        $subject = preg_match('/[^ -~]/', $subject) ? '=?UTF-8?B?' . base64_encode($subject) . '?=' : $subject;
         $sent = mail($to, "Voucherie: $subject", str_replace("\n", "\r\n", $text), [
             'From' => "Voucherie <$from>",
             'MIME-Version' => '1.0',
             'Content-Type' => 'text/plain; charset=UTF-8',
+            'Content-Transfer-Encoding' => '8bit',
             'Auto-Submitted' => 'auto-generated',
         ], "-f$from");
         if (!$sent) {

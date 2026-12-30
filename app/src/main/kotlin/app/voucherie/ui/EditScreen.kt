@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ import app.voucherie.EditForm
 import app.voucherie.MainViewModel
 import app.voucherie.Pictures
 import app.voucherie.R
+import app.voucherie.core.Amounts
 import app.voucherie.core.AppState
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
@@ -71,6 +74,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Currency
 
 /** Entering or changing a coupon, including taking and cleaning up the picture. */
 @Composable
@@ -117,13 +121,10 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 form.amount, { form.amount = it }, Modifier.weight(1f), label = { Text(str(R.string.field_amount)) }, singleLine = true, isError = !form.amountValid,
-                supportingText = if (form.amountValid) null else ({ Text(str(R.string.amount_invalid)) }),
+                supportingText = if (form.amountValid) null else ({ Text(str(if (form.percentage) R.string.percentage_invalid else R.string.amount_invalid)) }),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
-            OutlinedTextField(
-                form.currency, { form.currency = it.take(5) }, Modifier.weight(0.6f), label = { Text(str(R.string.field_currency)) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-            )
+            CurrencyField(form, Modifier.weight(0.7f))
         }
         DateField(form)
 
@@ -304,9 +305,33 @@ private fun FolderField(form: EditForm, folders: List<String>) {
     }
 }
 
+/** Offers the most common currencies and %; anything else can be typed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Choice(label: String, current: String, options: List<Pair<T, String>>, onSelect: (T) -> Unit) {
+private fun CurrencyField(form: EditForm, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(open, { open = it }, modifier) {
+        OutlinedTextField(
+            form.currency, { form.currency = it.take(5); open = false }, Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
+            label = { Text(str(R.string.field_currency), maxLines = 1) }, singleLine = true, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+        )
+        ExposedDropdownMenu(open, { open = false }, matchAnchorWidth = false) {
+            val percent = str(R.string.percent)
+            for (code in listOf(Amounts.PERCENT) + Amounts.CURRENCIES) {
+                val name = if (code == Amounts.PERCENT) percent else Currency.getInstance(code).displayName
+                DropdownMenuItem(
+                    { Text(name) }, { form.currency = code; open = false },
+                    leadingIcon = { Text(code, Modifier.width(40.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> Choice(label: String, current: String, options: List<Pair<T, String>>, onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(open, { open = it }) {
         OutlinedTextField(

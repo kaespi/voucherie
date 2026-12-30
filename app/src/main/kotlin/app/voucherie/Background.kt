@@ -40,7 +40,7 @@ class ReminderScheduler(private val context: Context, private val repository: Re
     private val mutex = Mutex()
 
     fun createChannel() {
-        val channel = NotificationChannel(CHANNEL, context.getString(R.string.channel_expiry), NotificationManager.IMPORTANCE_DEFAULT)
+        val channel = NotificationChannel(CHANNEL, context.localized().getString(R.string.channel_expiry), NotificationManager.IMPORTANCE_DEFAULT)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -83,14 +83,14 @@ class ReminderScheduler(private val context: Context, private val repository: Re
         )
         val date = reminder.coupon.data.expiryDate!!.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
         // On the lock screen only the fact that something expires is visible, not what.
-        val lockScreen = builder().setContentTitle(context.getString(R.string.reminder_hidden)).build()
+        val lockScreen = builder().setContentTitle(context.localized().getString(R.string.reminder_hidden)).build()
         val notification = builder()
             .setContentTitle(reminder.coupon.data.title)
             .setContentText(
                 when (reminder.daysLeft) {
-                    0 -> context.getString(R.string.reminder_today)
-                    1 -> context.getString(R.string.reminder_tomorrow)
-                    else -> context.getString(R.string.reminder_days, reminder.daysLeft, date)
+                    0 -> context.localized().getString(R.string.reminder_today)
+                    1 -> context.localized().getString(R.string.reminder_tomorrow)
+                    else -> context.localized().getString(R.string.reminder_days, reminder.daysLeft, date)
                 },
             )
             .setContentIntent(open).setAutoCancel(true)

@@ -20,6 +20,8 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | C-3 | The code shall be stored either as an image (QR code or bar code) or as text (code or password). |
 | C-4 | Coupons shall be editable, for example to correct spelling or to reduce the amount after partial redemption. |
 | C-5 | Coupons shall be deletable once redeemed. |
+| C-6 | *Added later:* The most common currencies of Western Europe and America shall be offered for selection. Any other currency shall remain enterable by hand. |
+| C-7 | *Added later:* A discount in percent shall be selectable instead of a currency. Percentages shall be displayed as integers. |
 
 ### 2.2 Code capture
 
@@ -59,6 +61,7 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | O-2 | Folders shall be available for grouping coupons. |
 | O-3 | Titles and descriptions shall be searchable; all texts shall be searched by default. |
 | O-4 | Sorting by name, amount and expiration date shall be supported. |
+| O-5 | *Added later:* A compact list showing only store, validity and amount shall be available. It may be switched on and off. |
 
 ### 2.7 Notifications
 
@@ -75,6 +78,13 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | S-2 | Coupons shall be assigned to groups and thereby shared with their members. |
 | S-3 | Sharing between separate Android phones shall be supported. |
 
+### 2.9 Language (added later)
+
+| ID | Requirement |
+|---|---|
+| L-1 | The app shall be available in English and German. |
+| L-2 | The language of the operating system shall be used, unless another one is chosen in the settings. |
+
 ## 3. Data protection
 
 | ID | Requirement |
@@ -82,6 +92,7 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | X-1 | Data protection shall be treated with the highest priority, since coupons may represent real money. |
 | X-2 | *Added later:* Accounts shall require only an e-mail address and a password. No recovery code shall be needed. |
 | X-3 | *Added later:* A forgotten password shall be resettable by means of a link sent by e-mail, without loss of coupons, while the data remain reasonably secure. |
+| X-4 | *Added later:* Data shall remain accessible at all times. Updates of the app and of the server may translate data, but shall never destroy or invalidate them. |
 
 The implementation is described in [SECURITY.md](SECURITY.md).
 

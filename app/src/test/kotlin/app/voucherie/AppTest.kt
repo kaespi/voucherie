@@ -273,6 +273,117 @@ class AppTest {
     }
 
     @Test
+    fun `currencies and percent are offered, anything else can be typed`() {
+        waitFor("No coupons yet")
+        val usual = ui.activity.voucherie.settings.currency
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Shoe Shop")
+        ui.onNodeWithText("Amount (optional)").performTextInput("12.5")
+        ui.onNodeWithText("Currency").performClick()
+        waitFor("Swiss Franc")
+        ui.screenshot("05-currency")
+        tap("Percent")
+        ui.onNodeWithText("Whole number from 1 to 100").assertIsDisplayed()
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        ui.onNodeWithText("12.5").performTextReplacement("20")
+        ui.onNodeWithText("Save").assertIsEnabled().performClick()
+        waitFor("20%")
+        ui.onNodeWithText("20%").assertIsDisplayed()
+        ui.onNodeWithText("Redeem part of it").assertDoesNotExist()
+        assertEquals("a percentage is no usual currency", usual, ui.activity.voucherie.settings.currency)
+
+        tapIcon("Edit")
+        ui.onNodeWithText("20").assertIsDisplayed()
+        ui.onNodeWithText("Currency").performTextReplacement("pln")
+        ui.onNodeWithText("Save").performClick()
+        waitFor("PLN 20.00")
+        assertEquals("PLN", ui.activity.voucherie.settings.currency)
+    }
+
+    @Test
+    fun `an unusual percentage from an older version can still be edited`() {
+        add(CouponData("Shoe Shop", amount = "12.50", currency = "%"))
+        waitFor("12.5%")
+        tap("Shoe Shop")
+        tapIcon("Edit")
+        ui.onNodeWithText("What is it for?").performTextInput("Sale")
+        ui.onNodeWithText("Save").assertIsEnabled().performClick()
+        waitFor("Sale")
+        assertEquals("12.50", repository.state.value.coupons.single().data.amount)
+    }
+
+    @Test
+    fun `the compact list has one line per coupon`() {
+        samples()
+        add(
+            CouponData("A shop with a really long name that does not fit", "x", "1234.50", "CHF", today.plusDays(300).toString()),
+            CouponData("Shoe Shop", amount = "20.00", currency = "%", expires = today.toString()),
+        )
+        waitFor("Coffee and croissant for two")
+        tapIcon("More")
+        tap("Compact list")
+        ui.onNodeWithText("Coffee and croissant for two").assertDoesNotExist()
+        for (text in listOf("Bäckerei Sonne", "CHF 18.50", "2 days", "20%", "Today", "Expired", "CHF 1234.50")) ui.onNodeWithText(text).assertIsDisplayed()
+        ui.screenshot("06-compact")
+        assertTrue(ui.activity.voucherie.settings.compactList)
+        tap("Shoe Shop")
+        waitFor("Redeemed – delete")
+        tapIcon("Back")
+        tapIcon("More")
+        tap("Compact list")
+        waitFor("Coffee and croissant for two")
+    }
+
+    @Test
+    @Config(qualifiers = "de-rCH-w411dp-h891dp-420dpi")
+    fun `the app speaks the language of the phone`() {
+        samples()
+        waitFor("Gutscheine suchen")
+        ui.onNodeWithText("Läuft in", substring = true).assertDoesNotExist()
+        ui.screenshot("de-list")
+        tap("Bäckerei Sonne")
+        waitFor("Teil davon einlösen")
+        ui.screenshot("de-detail")
+        tapIcon("Bearbeiten")
+        waitFor("Geschäft oder Ort")
+        ui.screenshot("de-edit")
+        tapIcon("Zurück")
+        tapIcon("Zurück")
+        tapIcon("Mehr")
+        ui.screenshot("de-menu")
+        tap("Einstellungen")
+        waitFor("Wie das Telefon")
+        ui.screenshot("de-settings")
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `another language can be chosen, and what is being typed is kept`() {
+        waitFor("No coupons yet")
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Corner Books")
+        ui.runOnUiThread { Language.choose(ui.activity, "de") }
+        waitFor("Geschäft oder Ort")
+        ui.onNodeWithText("Corner Books").assertIsDisplayed()
+        assertEquals("de", java.util.Locale.getDefault().language)
+        assertEquals("Ablaufende Gutscheine", ui.activity.voucherie.localized().getString(R.string.channel_expiry))
+        assertEquals("Ablaufende Gutscheine", ui.activity.getSystemService(NotificationManager::class.java).notificationChannels.single { it.name.startsWith("Abl") }.name)
+
+        ui.runOnUiThread { Language.choose(ui.activity, null) }
+        waitFor("Store or place")
+        assertEquals("en", java.util.Locale.getDefault().language)
+
+        tapIcon("Back")
+        tap("Discard")
+        tapIcon("More")
+        tap("Settings")
+        tap("Same as the phone")
+        tap("Deutsch")
+        waitFor("Einstellungen")
+        ui.onNodeWithText("Deutsch").assertIsDisplayed()
+    }
+
+    @Test
     fun `code is shown at full brightness, afterwards brightness is normal again`() {
         samples()
         waitFor("Corner Books")

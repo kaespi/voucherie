@@ -3,6 +3,27 @@
 All notable changes to Voucherie, newest first. The version number applies to the app; changes to the server are
 mentioned where they matter.
 
+## 1.5 – 2026-12-30
+
+### Added
+- **German**: the app uses the language of your phone. Another one can be chosen in the settings under *Display*. The e-mails and
+  web pages of the server follow.
+- **Compact list**: one line per coupon with store, validity and amount, so that many more fit on the screen. Switch it on in the menu of the
+  list or in the settings.
+- **Currencies to choose from**: tap the arrow next to the amount. Any other currency can still be typed.
+- **Discounts in percent**: choose % instead of a currency.
+
+### Changed
+- When sorting by amount, percentages come after amounts of money.
+- Your data are protected better against mishaps during updates. The app keeps coupons that it cannot read, for example those
+  changed by a newer version on another phone, tells you about them, and shows them once it has been updated. If older server
+  files are uploaded by mistake, the server refuses to work instead of touching the newer database.
+
+### Update notes
+- Phones with version 1.4 install this version by themselves if you allowed it. Your coupons stay.
+- Update the server to get its e-mails and pages in German and for the protection above. The database and `config.php` stay as they are. The app
+  also works with servers of versions 1.3 and 1.4.
+
 ## 1.4 – 2026-12-30
 
 ### Added

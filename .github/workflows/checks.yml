@@ -39,7 +39,7 @@ jobs:
       - name: Tests with SQLite
         run: ./gradlew :core:test
       - name: Tests with MariaDB
-        run: ./gradlew :core:test --tests '*RepositoryTest'
+        run: ./gradlew :core:test --tests '*RepositoryTest' --tests '*CompatibilityTest'
         env:
           VOUCHERIE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=voucherie_test;charset=utf8mb4
           VOUCHERIE_TEST_USER: voucherie

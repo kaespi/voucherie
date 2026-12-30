@@ -59,6 +59,31 @@ open class LocalDataTest {
     }
 
     @Test
+    fun `the database of version 1_4 can be opened`() {
+        // Must never be changed: this is what users have on their phones.
+        app.noBackupFilesDir.mkdirs()
+        app.openOrCreateDatabase(java.io.File(app.noBackupFilesDir, "voucherie.db").path, 0, null).use { db ->
+            db.execSQL("CREATE TABLE items(id TEXT PRIMARY KEY, record TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execSQL("INSERT INTO items VALUES('a', '{\"id\":\"a\",\"vaultId\":\"v\",\"draft\":\"secret\"}')")
+            db.execSQL("INSERT INTO settings VALUES('account', 'x')")
+            db.version = 1
+        }
+        val store = SqliteStore(app)
+        assertEquals(listOf(ItemRecord("a", "v", draft = "secret")), store.loadItems())
+        assertEquals("x", store.getValue("account"))
+    }
+
+    @Test
+    fun `the chosen language is kept when the phone gets a newer Android`() {
+        val settings = Settings(app)
+        settings.language = "de"
+        Language.handOver(app)
+        assertEquals("de", Language.chosen(app))
+        assertEquals(if (android.os.Build.VERSION.SDK_INT >= 33) null else "de", settings.language)
+    }
+
+    @Test
     fun `no coupon text in any file of the app`() = runBlocking {
         val repository = app.repository
         repository.load()

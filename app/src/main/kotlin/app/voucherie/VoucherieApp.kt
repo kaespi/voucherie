@@ -30,6 +30,8 @@ open class VoucherieApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Language.handOver(this)
+        Language.applyDefault(this)
         reminders.createChannel()
         reminders.scheduleNext()
         updates.createChannel()

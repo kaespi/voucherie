@@ -3,6 +3,8 @@ package app.voucherie.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -12,20 +14,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
-import java.io.File
 import java.io.IOException
-import java.net.ServerSocket
-import java.net.Socket
-import java.nio.file.Files
 
 class MemoryStore : LocalStore {
     var items = mutableMapOf<String, ItemRecord>()
     var values = mutableMapOf<String, String>()
     val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     override fun loadItems() = items.values.toList()
-    override fun putItem(item: ItemRecord) { items[item.id] = item }
+    var failOnItem = false
+    override fun putItem(item: ItemRecord) { if (failOnItem) throw IOException("Full") else items[item.id] = item }
     override fun removeItem(id: String) { items.remove(id) }
     override fun getValue(key: String) = values[key]
     override fun putValue(key: String, value: String?) { if (value == null) values.remove(key) else values[key] = value }
@@ -65,59 +63,14 @@ class Phone {
 
 /** Runs the app's real sync code against the real PHP server. */
 class RepositoryTest {
-    private lateinit var server: Process
-    private lateinit var url: String
-    private val dir: File = Files.createTempDirectory("voucherie-test").toFile()
+    private val server = TestServer()
+    private val url get() = server.url
     private val phones = mutableListOf<Phone>()
     private val picture = ByteArray(50_000) { (it * 31).toByte() }
     private val password = "correct horse battery"
-    private val resetKey = Crypto.newKey().b64()
-    private var serverMayLog: String? = null
-    private val mails = File(dir, "mails")
-
-    @Before
-    fun startServer() {
-        val port = ServerSocket(0).use { it.localPort }
-        url = "http://127.0.0.1:$port"
-        // Set VOUCHERIE_TEST_DSN (plus _USER and _PASSWORD) to run against MySQL/MariaDB. Its tables are dropped first!
-        val mysql = System.getenv("VOUCHERIE_TEST_DSN")
-        val config = File(dir, "config.php")
-        // Instead of being sent, mails are put into a folder.
-        mails.mkdirs()
-        File(dir, "sendmail").writeText("cat > $dir/mail.\$\$ && mv $dir/mail.\$\$ $mails/\$(date +%s%N)")
-        config.writeText(
-            """<?php return ['db_dsn' => '${mysql ?: "sqlite:$dir/db.sqlite"}', 'db_user' => '${System.getenv("VOUCHERIE_TEST_USER").orEmpty()}',
-                'db_password' => '${System.getenv("VOUCHERIE_TEST_PASSWORD").orEmpty()}',
-                'url' => '$url', 'mail_from' => 'voucherie@example.com', 'reset_key' => '$resetKey',
-                'registration_code' => 'family-code', 'allow_insecure_http' => true];""",
-        )
-        if (mysql != null) {
-            val reset = File(dir, "reset.php")
-            reset.writeText(
-                "<?php \$c = require '$config'; \$p = new PDO(\$c['db_dsn'], \$c['db_user'], \$c['db_password']);" +
-                    "foreach (['links','emails','documents','images','items','members','vaults','sessions','users','throttle','meta'] as \$t) \$p->exec(\"DROP TABLE IF EXISTS \$t\");",
-            )
-            check(ProcessBuilder("php", reset.path).inheritIO().start().waitFor() == 0)
-        }
-        server = ProcessBuilder("php", "-d", "sendmail_path=sh $dir/sendmail", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
-            .apply { environment() += mapOf("VOUCHERIE_CONFIG" to config.path, "PHP_CLI_SERVER_WORKERS" to "4") }
-            .redirectErrorStream(true).redirectOutput(File(dir, "server.log")).start()
-        repeat(100) {
-            runCatching { Socket("127.0.0.1", port).close() }.onSuccess { return }
-            Thread.sleep(50)
-        }
-        error("PHP server did not start")
-    }
 
     @After
-    fun stopServer() {
-        server.toHandle().descendants().forEach { it.destroy() }
-        server.destroy()
-        val log = File(dir, "server.log").readText()
-        dir.deleteRecursively()
-        val problems = log.lines().filter { ("voucherie:" in it || "Warning" in it) && (serverMayLog == null || serverMayLog!! !in it) }
-        assertTrue(log, problems.isEmpty())
-    }
+    fun stopServer() = server.stop()
 
     private fun account(phone: Phone) =
         json.decodeFromString(Account.serializer(), phone.deviceKey.unwrap(phone.store.values.getValue("account").unb64()).decodeToString())
@@ -125,15 +78,7 @@ class RepositoryTest {
     private fun phone() = runBlocking { Phone().also { it.repo.load(); phones += it } }
     private suspend fun Phone.register(name: String) = repo.register(url, "family-code", "$name@example.com", password)
 
-    /** The secret from the link in the newest mail to [email]. */
-    private fun link(email: String, page: String, count: Int = 1): String {
-        repeat(100) {
-            val found = mails.listFiles()!!.sortedBy { it.name }.map { it.readText() }.filter { "To: $email" in it && "page=$page#" in it }
-            if (found.size >= count) return Regex(Regex.escape("$url/index.php?page=$page#") + "([a-f0-9]{64})").find(found.last())!!.groupValues[1]
-            Thread.sleep(50)
-        }
-        error("No mail: " + mails.listFiles()!!.map { it.readText() })
-    }
+    private fun link(email: String, page: String, count: Int = 1) = server.link(email, page, count)
     private fun confirm(token: String) = ApiClient(url).call("confirmEmail") { put("token", JsonPrimitive(token)) }
     private suspend fun Phone.add(title: String, vault: String = state.privateVaultId, image: ByteArray? = null, amount: String? = null) =
         repo.save(null, vault, CouponData(title, amount = amount), image)
@@ -180,7 +125,7 @@ class RepositoryTest {
         assertFalse("Secret" in local || phone.store.files.values.any { "Secret" in it.decodeToString() })
         assertFalse(phone.state.account!!.username in phone.store.values.getValue("account"))
         if (System.getenv("VOUCHERIE_TEST_DSN") == null) {
-            val disk = dir.listFiles()!!.filter { it.name.startsWith("db.sqlite") }.joinToString("") { it.readText(Charsets.ISO_8859_1) }
+            val disk = server.dir.listFiles()!!.filter { it.name.startsWith("db.sqlite") }.joinToString("") { it.readText(Charsets.ISO_8859_1) }
             assertTrue("anna@example.com" in disk) // proves that we are looking at the right file
             assertFalse("Secret" in disk || password in disk || picture.b64().take(100) in disk)
             // The spare key for resetting the password is of no use without config.php.
@@ -202,8 +147,7 @@ class RepositoryTest {
         second.repo.signIn(url, " Anna@Example.com ", password)
         second.syncOk()
         assertEquals(setOf("Early", "Typed on second phone"), second.titles)
-        server.toHandle().descendants().forEach { it.destroy() }
-        server.destroy().also { server.waitFor() }
+        server.kill()
         assertArrayEquals("image must be available offline", picture, second.repo.image(id))
         assertArrayEquals(picture, second.repo.image(second.coupon("Typed on second phone").id))
         assertArrayEquals(pdf().bytes, second.repo.document(second.coupon("Typed on second phone").id))
@@ -245,16 +189,7 @@ class RepositoryTest {
         assertArrayEquals(picture, anna.repo.image(anna.coupon("Shared").id))
     }
 
-    /** Runs PHP code with \$p being the server's database. */
-    private fun database(code: String) {
-        val script = File(dir, "script.php")
-        script.writeText(
-            "<?php \$c = require '${File(dir, "config.php")}'; \$p = new PDO(\$c['db_dsn'], \$c['db_user'], \$c['db_password']);" +
-                "\$p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $code",
-        )
-        check(ProcessBuilder("php", script.path).inheritIO().start().waitFor() == 0)
-    }
-
+    private fun database(code: String) { server.database(code) }
     private fun pdf(size: Int = 1000) = NewDocument("Gutschein.pdf", "application/pdf", ByteArray(size) { (it * 7).toByte() })
 
     @Test
@@ -363,6 +298,112 @@ class RepositoryTest {
         anna.syncOk()
         second.syncOk()
         assertArrayEquals(pdf().bytes, second.repo.document(second.coupon("Edited").id))
+    }
+
+    /** Uploads [text] as the contents of a coupon, like a future version of the app might. */
+    private fun putFromNewerApp(phone: Phone, id: String, rev: Int, text: String) {
+        val account = account(phone)
+        val vault = account.privateVaultId
+        val wrapped = json.decodeFromString<List<VaultRecord>>(phone.store.values.getValue("vaults")).single { it.id == vault }.wrappedKey
+        val key = Crypto.decrypt(account.accountKey.unb64(), wrapped.unb64(), "vault-key|$vault")
+        ApiClient(url, account.token).call("putItem") {
+            put("vaultId", JsonPrimitive(vault)); put("id", JsonPrimitive(id)); put("rev", JsonPrimitive(rev))
+            put("blob", JsonPrimitive(Crypto.encrypt(key, text.toByteArray(), "item|$vault|$id|$rev").b64())); put("documentId", JsonNull)
+        }
+    }
+
+    @Test
+    fun `what a newer app has added is kept when an older one edits the coupon`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        val id = Crypto.newId()
+        putFromNewerApp(anna, id, 1, """{"title":"Bakery","amount":"10.00","cardNumber":"4711","places":["Bern","Basel"]}""")
+        anna.syncOk()
+        anna.repo.update(id) { it.copy(amount = "5.00") }
+        anna.restart()
+        anna.syncOk()
+        val second = phone().also { it.repo.signIn(url, "anna@example.com", password) }
+        val data = second.coupon("Bakery").data
+        assertEquals("5.00", data.amount)
+        assertEquals(json.parseToJsonElement("""{"cardNumber":"4711","places":["Bern","Basel"]}"""), JsonObject(data.unknown))
+    }
+
+    @Test
+    fun `coupons that only a newer app understands are kept`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        val known = anna.add("Known", image = picture, amount = "10.00")
+        anna.syncOk()
+        val id = Crypto.newId()
+        val future = """{"title":{"de":"Bäckerei"}}"""
+        putFromNewerApp(anna, id, 1, future)
+        putFromNewerApp(anna, known, 2, future)
+        repeat(2) {
+            anna.syncOk()
+            assertEquals(1, anna.state.unreadable)
+            assertEquals("the last version that could be read stays", setOf("Known"), anna.titles)
+            assertArrayEquals(picture, anna.repo.image(known))
+            anna.restart()
+        }
+        assertEquals(setOf(known, id), anna.store.items.keys)
+        // Nothing is cleaned up as long as it is unknown what belongs to the unreadable coupon.
+        anna.store.writeFile("future-file", picture)
+        anna.repo.delete(anna.add("Other", image = picture))
+        assertTrue("future-file" in anna.store.fileIds())
+
+        // As soon as they can be read, they are there, although nothing else has changed.
+        putFromNewerApp(anna, id, 2, """{"title":"Bäckerei"}""")
+        putFromNewerApp(anna, known, 3, """{"title":"Known","amount":"7.00"}""")
+        anna.syncOk()
+        assertEquals(0, anna.state.unreadable)
+        assertEquals(setOf("Known", "Bäckerei"), anna.titles)
+        assertEquals("7.00", anna.coupon("Known").data.amount)
+    }
+
+    @Test
+    fun `coupons on the phone are never given up by themselves`() = runBlocking {
+        val phone = phone()
+        val id = phone.add("Bakery", image = picture)
+        val item = phone.store.items.getValue(id)
+
+        // A version that cannot read it does not erase it by signing in.
+        phone.store.items[id] = item.copy(draft = "AAAA")
+        phone.restart()
+        assertEquals(1, phone.state.unreadable)
+        val other = phone().also { it.register("anna") }
+        assertThrows(UnreadableCoupons::class.java) { runBlocking { phone.repo.signIn(url, "anna@example.com", password) } }
+        assertEquals(1, phone.store.files.size)
+        phone.store.items[id] = item
+        phone.restart()
+        assertArrayEquals(picture, phone.repo.image(phone.coupon("Bakery").id))
+
+        val image = phone.coupon("Bakery").data.imageId!!
+        val file = phone.store.files.put(image, ByteArray(100))!!
+        assertThrows(UnreadableCoupons::class.java) { runBlocking { phone.repo.signIn(url, "anna@example.com", password) } }
+        phone.store.files[image] = file
+
+        // If signing in fails half-way, for example because the storage is full, nothing is gone.
+        phone.store.failOnItem = true
+        assertThrows(IOException::class.java) { runBlocking { phone.repo.signIn(url, "anna@example.com", password) } }
+        phone.store.failOnItem = false
+        assertArrayEquals(picture, phone.repo.image(phone.coupon("Bakery").id))
+
+        // Without its key, a phone does not start over either.
+        val account = phone.store.values.remove("account")!!
+        assertThrows(java.security.GeneralSecurityException::class.java) { runBlocking { phone.restart() } }
+        phone.store.values["account"] = account
+        phone.restart()
+        assertEquals(setOf("Bakery"), phone.titles)
+        assertEquals(emptySet<String>(), other.titles)
+    }
+
+    @Test
+    fun `older server files do not touch a newer database`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        database("\$p->exec(\"UPDATE meta SET v = '999' WHERE k = 'schema'\");")
+        anna.add("Bakery")
+        assertFalse(anna.repo.sync())
+        assertEquals("database_newer", (anna.state.syncError as ApiException).code)
+        database("if (\$p->query(\"SELECT v FROM meta WHERE k = 'schema'\")->fetchColumn() !== '999') exit(1); \$p->exec(\"UPDATE meta SET v = '3' WHERE k = 'schema'\");")
+        anna.syncOk()
     }
 
     @Test
@@ -541,7 +582,7 @@ class RepositoryTest {
         assertEquals(EmailStatus("new@example.com"), anna.state.account!!.email)
         assertEquals("bad_link", code { anna.repo.resetPassword(url, "anna@example.com", reset, "new password 1") })
         phone().repo.signIn(url, "new@example.com", password)
-        val sent = mails.listFiles()!!.map { it.readText() }
+        val sent = server.mails.listFiles()!!.map { it.readText() }
         assertTrue(sent.none { "To: typo@example.com" in it && "page=reset" in it })
         assertEquals(1, sent.count { "To: anna@example.com" in it && "was changed" in it })
     }
@@ -590,7 +631,7 @@ class RepositoryTest {
         assertEquals(ApiClient(url).call("requestReset") { put("email", JsonPrimitive("anna@example.com")) },
             ApiClient(url).call("requestReset") { put("email", JsonPrimitive("nobody@example.com")) })
         val token = link("anna@example.com", "reset")
-        assertTrue(mails.listFiles()!!.none { "nobody" in it.readText() })
+        assertTrue(server.mails.listFiles()!!.none { "nobody" in it.readText() })
         assertFalse(link("anna@example.com", "confirm") == token)
 
         // A link expires after an hour.
@@ -602,11 +643,11 @@ class RepositoryTest {
         database("\$p->prepare('INSERT INTO links VALUES (?,?,?,?,?)')->execute([hash('sha256', '$forged'), 1, 'reset', 'anna@example.com', time()]);")
         assertEquals("bad_link", code { anna.repo.resetPassword(url, "anna@example.com", forged, "new password 1") })
         database("\$p->exec(\"UPDATE emails SET email = 'eve@example.com'\");")
-        val before = mails.listFiles()!!.size
+        val before = server.mails.listFiles()!!.size
         ApiClient(url).call("requestReset") { put("email", JsonPrimitive("eve@example.com")) }
         Thread.sleep(500)
-        assertEquals(before, mails.listFiles()!!.size)
-        serverMayLog = "reset_key in config.php has changed"
+        assertEquals(before, server.mails.listFiles()!!.size)
+        server.mayLog = "reset_key in config.php has changed"
 
         assertEquals(listOf(null, null, null, null, "too_many_attempts"), (1..5).map { code { anna.repo.requestReset(url, "flood@example.com") } })
     }
@@ -620,6 +661,25 @@ class RepositoryTest {
             assertEquals("no-store", connection.getHeaderField("Cache-Control"))
             assertTrue("page" in connection.inputStream.use { it.readBytes().decodeToString() })
         }
+    }
+
+    @Test
+    fun `mails and pages are in the language of the phone`() = runBlocking {
+        fun page(language: String?) = (java.net.URL("$url/index.php?page=delete").openConnection() as java.net.HttpURLConnection)
+            .apply { language?.let { setRequestProperty("Accept-Language", it) } }.inputStream.use { it.readBytes().decodeToString() }
+        for (german in listOf("de", "de-CH,de;q=0.9,en;q=0.8", "fr-CH, de;q=0.7, en;q=0.3")) assertTrue(german, "Konto löschen" in page(german))
+        for (english in listOf(null, "en-US,en;q=0.9,de;q=0.8", "fr-DE", "sv")) assertTrue("$english", "Delete account" in page(english))
+
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("de", "CH"))
+            phone().register("anna")
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+        confirm(link("anna@example.com", "confirm"))
+        val mail = server.mails.listFiles()!!.single().readText()
+        assertTrue(mail, "Bitte bestätige" in mail && "Subject: Voucherie: =?UTF-8?B?" in mail)
     }
 
     @Test
