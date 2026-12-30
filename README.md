@@ -17,6 +17,8 @@ at the checkout at full brightness, and share it with your family. Everything is
 - **Reminders** two weeks and two days before expiration; days and time can be changed.
 - **Groups** to share coupons. Works offline; changes are exchanged when there is a connection.
 
+What is new in each version is listed in the [changelog](CHANGELOG.md).
+
 The app works without any server. You need one only for sharing, for several phones, or as a backup.
 
 ## Setting up the server

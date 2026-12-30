@@ -10,6 +10,7 @@ Coupons may represent real money: **security and prevention of data loss take pr
 | [docs/requirements.md](docs/requirements.md) | before features are added or changed |
 | [docs/SECURITY.md](docs/SECURITY.md) | before encryption, accounts, groups, storage, notifications or the server are changed |
 | [README.md](README.md) | for server setup, usage and release signing |
+| [CHANGELOG.md](CHANGELOG.md) | before a version is released |
 
 These documents are to be updated in the same commit as the behaviour they describe.
 
@@ -88,4 +89,8 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 - Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
   permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
   profile, otherwise `<id>+<login>@users.noreply.github.com` is used.
+- Every change noticeable to users is entered in `CHANGELOG.md`, in plain English and from the user's point of view. It is
+  stated whether the server must be updated.
+- For every app handed out, `versionCode` and `versionName` are increased in `app/build.gradle.kts`: the second number for new
+  features, the third for corrections.
 - Bug fixes are accompanied by a regression test where feasible.
