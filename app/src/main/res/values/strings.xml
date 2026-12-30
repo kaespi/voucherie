@@ -93,6 +93,14 @@
     <string name="page_of">Page %1$d of %2$d</string>
 
     <!-- Editing -->
+    <string name="scan_offer">Photograph the whole coupon and let Voucherie fill in the form. The picture is read on your phone and not sent anywhere.</string>
+    <string name="scan">Scan coupon</string>
+    <string name="scan_again">Scan again</string>
+    <string name="scan_choose">Choose picture</string>
+    <string name="scan_hint">Fit the whole coupon into the picture. Tap to focus.</string>
+    <string name="scan_running">Reading the coupon…</string>
+    <string name="scan_check">Filled in from your picture. Please check everything, especially the date and the code: mistakes can happen.</string>
+    <string name="scan_nothing">Nothing could be read. The picture is kept with the coupon.</string>
     <string name="edit_coupon">Edit coupon</string>
     <string name="field_title">Store or place</string>
     <string name="field_description">What is it for?</string>
@@ -108,6 +116,7 @@
     <string name="remove_picture">Remove picture</string>
     <string name="field_code">Code or password</string>
     <string name="code_hint">Filled in automatically if the photo or document contains a readable code</string>
+    <string name="code_compare">Read from your picture. Compare it with the coupon, character by character: O and 0 or Q, for example, are easily confused.</string>
     <string name="code_invalid">This text cannot be shown as the chosen code type</string>
     <string name="show_code_as">Show as</string>
     <string name="plain_text">Plain text</string>

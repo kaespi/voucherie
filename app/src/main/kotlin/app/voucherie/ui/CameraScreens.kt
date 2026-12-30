@@ -97,12 +97,12 @@ import kotlin.math.roundToInt
  * never lands in the gallery, from where it could be backed up to some cloud.
  */
 @Composable
-fun PhotoScreen(onBack: () -> Unit, onPhoto: (Bitmap) -> Unit) {
+fun PhotoScreen(hint: String, onBack: () -> Unit, onPhoto: (Bitmap) -> Unit) {
     val context = LocalContext.current
     val controller = rememberCamera(CameraController.IMAGE_CAPTURE)
     var taking by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    CameraFrame(controller, str(if (failed) R.string.photo_failed else R.string.photo_hint), onBack) {
+    CameraFrame(controller, if (failed) str(R.string.photo_failed) else hint, onBack) {
         LargeFloatingActionButton(
             {
                 if (!taking) {

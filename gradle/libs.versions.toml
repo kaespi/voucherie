@@ -13,6 +13,8 @@ work = "2.11.0"
 biometric = "1.1.0"
 fragment = "1.8.9"
 icons = "1.7.8"
+textRecognition = "16.0.1"
+barcodeScanning = "17.3.0"
 junit = "4.13.2"
 robolectric = "4.16"
 
@@ -34,6 +36,8 @@ camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
 work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "textRecognition" }
+barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "barcodeScanning" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 

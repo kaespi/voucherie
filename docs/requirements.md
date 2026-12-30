@@ -36,14 +36,22 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | F-1 | A file, such as an image, a PDF or another document, shall be attachable to a coupon, in addition to photographs. |
 | F-2 | One document per coupon shall be sufficient for the time being. |
 
-### 2.4 Code display
+### 2.4 Automatic reading (added later)
+
+| ID | Requirement |
+|---|---|
+| A-1 | When a coupon is added, taking a picture of the whole coupon shall be offered. |
+| A-2 | Name, description, expiration date and, where possible, the code (QR code, bar code or text) shall be extracted by image recognition. |
+| A-3 | The form shall be prefilled with the extracted values, and all of them shall remain editable. |
+
+### 2.5 Code display
 
 | ID | Requirement |
 |---|---|
 | D-1 | The screen shall be set to full brightness while a code or image is displayed. |
 | D-2 | The displayed image shall be resizable to suit the code reader. |
 
-### 2.5 Overview
+### 2.6 Overview
 
 | ID | Requirement |
 |---|---|
@@ -52,14 +60,14 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | O-3 | Titles and descriptions shall be searchable; all texts shall be searched by default. |
 | O-4 | Sorting by name, amount and expiration date shall be supported. |
 
-### 2.6 Notifications
+### 2.7 Notifications
 
 | ID | Requirement |
 |---|---|
 | N-1 | A notification shall be posted two weeks before expiration, and another two days before. |
 | N-2 | The notification times shall be customisable. |
 
-### 2.7 Sharing
+### 2.8 Sharing
 
 | ID | Requirement |
 |---|---|

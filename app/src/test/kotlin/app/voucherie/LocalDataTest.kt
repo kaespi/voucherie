@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Looper
 import app.voucherie.core.CouponData
 import app.voucherie.core.Crypto
@@ -74,6 +75,14 @@ open class LocalDataTest {
     private val today: LocalDate = LocalDate.of(2027, 5, 3)
     private fun at(date: LocalDate, hour: Int) = ZonedDateTime.of(date, LocalTime.of(hour, 0), zone)
     private val notifications get() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
+
+    @Test
+    fun `ML Kit has no way of sending statistics to Google`() {
+        val everything = PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS
+        val parts = app.packageManager.getPackageInfo(app.packageName, everything).run { listOfNotNull(services, receivers, providers).flatMap { it.toList() } }.map { it.name }
+        assertTrue(parts.any { "mlkit" in it })
+        assertEquals(emptyList<String>(), parts.filter { "datatransport" in it })
+    }
 
     @Test
     fun `posts a reminder once and hides details on the lock screen`() = runBlocking {

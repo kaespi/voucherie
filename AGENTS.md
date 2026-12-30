@@ -10,6 +10,7 @@ Coupons may represent real money: **security and prevention of data loss take pr
 | [docs/requirements.md](docs/requirements.md) | before features are added or changed |
 | [docs/SECURITY.md](docs/SECURITY.md) | before encryption, accounts, groups, storage, notifications or the server are changed |
 | [README.md](README.md) | for server setup, usage and release signing |
+| [CHANGELOG.md](CHANGELOG.md) | before a version is released |
 
 These documents are to be updated in the same commit as the behaviour they describe.
 
@@ -19,6 +20,7 @@ These documents are to be updated in the same commit as the behaviour they descr
 |---|---|
 | `core/` | Pure Kotlin without Android dependencies: encryption, synchronisation, search, reminders, codes, image processing |
 | `core/…/Repository.kt` | Central class: coupons, folders, groups, account and synchronisation |
+| `core/…/CouponReader.kt` | Interpretation of the text on a photographed coupon |
 | `app/` | Android app (Jetpack Compose, CameraX, WorkManager); one activity, navigation in `MainViewModel.kt` |
 | `server/` | PHP 8.1+ without dependencies; MySQL/MariaDB or SQLite |
 
@@ -48,6 +50,8 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
   `item|vault|id|revision`) must not be changed, as existing data would become unreadable.
 - Decrypted documents are kept in memory only (`Documents.descriptor`) and must not be written to disk. They are passed to
   other apps only after confirmation by the user.
+- Coupons are read on the phone only (`CouponScanner.kt`). Cloud services must not be used for this, and the components of
+  ML Kit that report to Google must remain removed in `AndroidManifest.xml`.
 - Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
   blocked in the app itself.
 - `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
@@ -59,6 +63,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 - Each coupon belongs to exactly one vault: the private one or that of a group. It receives a new ID when moved.
 - If an amount is changed on two phones, the lower one is kept. Conflicting edits are marked for review. Deletion prevails
   over edits.
+- When a coupon is read from a picture, doubtful values are left empty, and values entered by the user are never replaced.
 - The folder is stored as a name inside the coupon and is therefore shared with the group.
 
 ## Pitfalls
@@ -74,7 +79,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
   when pictures are chosen or permissions are requested.
 - **App lock:** the current screen is replaced when the app locks. Work that must continue is to be started with
   `MainViewModel.run`, not in a composable.
-- **Robolectric:** the camera, Android Keystore and system dialogs are not covered. Related changes are to be checked on
+- **Robolectric:** the camera, ML Kit, Android Keystore and system dialogs are not covered. Related changes are to be checked on
   a device or emulator.
 
 ## Conventions
@@ -84,4 +89,8 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 - Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
   permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
   profile, otherwise `<id>+<login>@users.noreply.github.com` is used.
+- Every change noticeable to users is entered in `CHANGELOG.md`, in plain English and from the user's point of view. It is
+  stated whether the server must be updated.
+- For every app handed out, `versionCode` and `versionName` are increased in `app/build.gradle.kts`: the second number for new
+  features, the third for corrections.
 - Bug fixes are accompanied by a regression test where feasible.

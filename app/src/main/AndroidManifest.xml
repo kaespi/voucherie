@@ -39,6 +39,11 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- ML Kit, which reads coupons, would report usage statistics to Google through these. It works without them. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
+
         <receiver
             android:name=".ReminderReceiver"
             android:exported="false">

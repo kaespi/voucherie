@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -34,7 +36,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -84,7 +88,8 @@ fun EditScreen(model: MainViewModel, state: AppState, form: EditForm) {
             form.rawPicture = null
             form.takingPhoto = false
         }
-        form.takingPhoto -> PhotoScreen(onBack = model::back) { form.rawPicture = it }
+        form.takingPhoto -> PhotoScreen(str(R.string.photo_hint), onBack = model::back) { form.rawPicture = it }
+        form.scanning -> PhotoScreen(str(R.string.scan_hint), onBack = model::back, onPhoto = model::scanCoupon)
         else -> Form(model, state, form)
     }
 }
@@ -105,6 +110,7 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
             Button(model::saveForm, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), enabled = form.valid && !model.busy) { Text(str(R.string.save)) }
         },
     ) {
+        if (form.id == null) ScanCard(model, form)
         val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
         OutlinedTextField(form.title, { form.title = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.field_title)) }, singleLine = true, keyboardOptions = sentences)
         OutlinedTextField(form.description, { form.description = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.field_description)) }, minLines = 2, keyboardOptions = sentences)
@@ -142,7 +148,7 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
         OutlinedTextField(
             form.code, { form.code = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.field_code)) },
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace), isError = !form.codeValid,
-            supportingText = { Text(str(if (form.codeValid) R.string.code_hint else R.string.code_invalid)) },
+            supportingText = { Text(str(if (!form.codeValid) R.string.code_invalid else if (form.codeUncertain) R.string.code_compare else R.string.code_hint)) },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         )
         if (form.code.isNotBlank()) {
@@ -172,6 +178,41 @@ private fun Form(model: MainViewModel, state: AppState, form: EditForm) {
     }
     if (confirmDiscard) {
         ConfirmDialog(str(R.string.discard_title), str(R.string.discard_text), str(R.string.discard), { confirmDiscard = false }, dangerous = true) { model.back() }
+    }
+}
+
+/** Offers to fill in the form from a picture of the coupon. */
+@Composable
+private fun ScanCard(model: MainViewModel, form: EditForm) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) model.scanCoupon(uri) }
+    val scanned = form.scanned
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, null)
+                Text(
+                    str(
+                        when {
+                            form.reading -> R.string.scan_running
+                            scanned == null -> R.string.scan_offer
+                            scanned.draft.isEmpty -> R.string.scan_nothing
+                            else -> R.string.scan_check
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button({ form.scanning = true }, Modifier.weight(1f), enabled = !model.busy) { Text(str(if (scanned == null) R.string.scan else R.string.scan_again)) }
+                OutlinedButton({
+                    try {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    } catch (_: ActivityNotFoundException) {
+                        model.message(R.string.error_no_gallery)
+                    }
+                }, Modifier.weight(1f), enabled = !model.busy) { Text(str(R.string.scan_choose)) }
+            }
+        }
     }
 }
 

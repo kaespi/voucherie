@@ -5,6 +5,9 @@ at the checkout at full brightness, and share it with your family. Everything is
 
 - **Coupons** with store, description, optional amount and expiration date, and a QR code, bar code,
   photo or text code. Partly used vouchers can be reduced by the amount spent.
+- **Scan coupon**: photograph the whole coupon, and the form is filled in: name, description, amount, expiration date
+  and code. The phone itself does the reading, without internet. Check the result before saving; doubtful values are
+  left empty. Texts in English, German, French, Italian, Spanish and Dutch are understood.
 - **Camera** inside the app: crop the picture, adjust brightness and contrast, or turn it into clean black
   and white. If the code is readable, the app also draws it afresh, which scans better than any photo.
 - **Documents**: attach one PDF, picture or other file of up to 5 MB to each coupon. PDFs and pictures are shown
@@ -13,6 +16,8 @@ at the checkout at full brightness, and share it with your family. Everything is
 - **Folders, search and sorting** by name, amount or expiration date.
 - **Reminders** two weeks and two days before expiration; days and time can be changed.
 - **Groups** to share coupons. Works offline; changes are exchanged when there is a connection.
+
+What is new in each version is listed in the [changelog](CHANGELOG.md).
 
 The app works without any server. You need one only for sharing, for several phones, or as a backup.
 
@@ -78,6 +83,8 @@ keyPassword=...
 ./gradlew :app:assembleRelease
 ```
 
+The app is built for phones with ARM processors, as practically all are. Debug builds also run on x86-64 emulators.
+
 Android only installs an update if it is signed with the same key as the installed app.
 
 ## Tests
@@ -94,7 +101,7 @@ simulated phones synchronise through it. Set `VOUCHERIE_TEST_DSN`, `VOUCHERIE_TE
 
 | Folder   | Contents |
 |----------|----------|
-| `core`   | Everything that does not need Android: encryption, synchronisation, search, reminders, reading and drawing codes, picture clean-up |
+| `core`   | Everything that does not need Android: encryption, synchronisation, search, reminders, reading and drawing codes, understanding the text on coupons, picture clean-up |
 | `app`    | The Android app (Jetpack Compose) |
 | `server` | The PHP server |
 | `docs`   | [How the data is protected](docs/SECURITY.md) |

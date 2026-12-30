@@ -19,6 +19,9 @@ open class VoucherieApp : Application() {
     val repository by lazy { Repository(SqliteStore(this), createDeviceKey()) }
     val reminders by lazy { ReminderScheduler(this, repository, settings) }
 
+    val scanner by lazy { CouponScanner(createPictureReader()) }
+
+    protected open fun createPictureReader(): PictureReader = MlKitReader
     protected open fun createDeviceKey(): DeviceKey = KeystoreKey()
 
     override fun onCreate() {
