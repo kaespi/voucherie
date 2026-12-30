@@ -116,6 +116,8 @@ GitHub runs all tests, with SQLite and with MariaDB, for every pull request.
    git push origin v1.3
    ```
 
+   Creating a release with a new tag on the GitHub website works as well. The files are then added to it after a few minutes.
+
 GitHub then runs all tests again and publishes a release with the signed app, the server files and the entry from the
 changelog. Nothing is published if the tag does not match the version, a test fails or the key is not the usual one.
 
