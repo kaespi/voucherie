@@ -81,5 +81,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 
 - Kotlin official code style; comments explain reasons rather than mechanics.
 - Texts shown to users are kept in `strings.xml` and written in plain English.
-- Commits are authored by `Kaspar Giger <kg@kgmw.ch>`; co-author entries are permitted.
+- Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
+  permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
+  profile, otherwise `<id>+<login>@users.noreply.github.com` is used.
 - Bug fixes are accompanied by a regression test where feasible.
