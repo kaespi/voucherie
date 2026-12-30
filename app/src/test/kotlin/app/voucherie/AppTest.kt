@@ -96,9 +96,9 @@ class AppTest {
     }
 
     private fun samples() = add(
-        CouponData("Bäckerei Hug", "Coffee and croissant for two", "18.50", "CHF", today.plusDays(2).toString(), "7612345678900", "EAN_13", folder = "Food"),
-        CouponData("Orell Books", "Birthday present from Mum", "100.00", "CHF", today.plusDays(13).toString(), "GIFT-2291-AXQ7", "QR_CODE", folder = "Gifts"),
-        CouponData("Kino Rex", "2 tickets, any film", expires = today.plusDays(140).toString(), code = "REX-44-81", folder = "Fun"),
+        CouponData("Bäckerei Sonne", "Coffee and croissant for two", "18.50", "CHF", today.plusDays(2).toString(), "7612345678900", "EAN_13", folder = "Food"),
+        CouponData("Corner Books", "Birthday present from Mum", "100.00", "CHF", today.plusDays(13).toString(), "GIFT-2291-AXQ7", "QR_CODE", folder = "Gifts"),
+        CouponData("Moonlight Cinema", "2 tickets, any film", expires = today.plusDays(140).toString(), code = "MOON-44-81", folder = "Fun"),
         CouponData("Garden Centre", "10% off everything", expires = today.minusDays(4).toString()),
     )
 
@@ -108,7 +108,7 @@ class AppTest {
         ui.screenshot("01-empty")
         tapIcon("Add coupon")
         ui.onNodeWithText("Save").assertIsNotEnabled()
-        ui.onNodeWithText("Store or place").performTextInput("Orell Books")
+        ui.onNodeWithText("Store or place").performTextInput("Corner Books")
         ui.onNodeWithText("What is it for?").performTextInput("Birthday present")
         ui.onNodeWithText("Amount (optional)").performTextInput("abc")
         ui.onNodeWithText("Save").assertIsNotEnabled()
@@ -129,11 +129,11 @@ class AppTest {
         tapIcon("Back")
         waitFor("69.50")
         ui.onNodeWithText("Search coupons").performTextInput("gift-22")
-        ui.onNodeWithText("Orell Books").assertIsDisplayed()
+        ui.onNodeWithText("Corner Books").assertIsDisplayed()
         tap("Names")
         waitFor("Nothing found")
         tapIcon("Clear")
-        tap("Orell Books")
+        tap("Corner Books")
         ui.onNodeWithText("Redeemed – delete").performScrollTo().performClick()
         tap("Delete")
         waitFor("No coupons yet")
@@ -143,12 +143,12 @@ class AppTest {
     @Test
     fun `list shows, filters and sorts coupons`() {
         samples()
-        waitFor("Kino Rex")
+        waitFor("Moonlight Cinema")
         ui.screenshot("03-list")
         ui.onNodeWithText("Last day today").assertDoesNotExist()
         tap("Food")
-        ui.onNodeWithText("Kino Rex").assertDoesNotExist()
-        ui.onNodeWithText("Bäckerei Hug").assertIsDisplayed()
+        ui.onNodeWithText("Moonlight Cinema").assertDoesNotExist()
+        ui.onNodeWithText("Bäckerei Sonne").assertIsDisplayed()
         tap("All")
         tapIcon("Sort")
         ui.screenshot("04-sort")
@@ -159,8 +159,8 @@ class AppTest {
     @Test
     fun `code is shown at full brightness, afterwards brightness is normal again`() {
         samples()
-        waitFor("Orell Books")
-        tap("Orell Books")
+        waitFor("Corner Books")
+        tap("Corner Books")
         waitFor("Show at checkout")
         ui.screenshot("05-detail")
         val window = ui.activity.window
@@ -180,7 +180,7 @@ class AppTest {
     fun `a photographed bar code is cropped, cleaned and recognised`() {
         waitFor("No coupons yet")
         tapIcon("Add coupon")
-        ui.onNodeWithText("Store or place").performTextInput("Bäckerei Hug")
+        ui.onNodeWithText("Store or place").performTextInput("Bäckerei Sonne")
         val matrix = Codes.draw("7612345678900", CodeFormat.EAN_13)!!
         // A receipt on a dark table, with a shadow across it.
         val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888)
@@ -389,12 +389,12 @@ class AppTest {
     @Test
     fun `nothing is visible while the app is locked`() {
         samples()
-        waitFor("Kino Rex")
+        waitFor("Moonlight Cinema")
         ui.activity.voucherie.settings.appLock = true
         shadowOf(ui.activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         ui.runOnUiThread { model.locked = true }
         waitFor("Voucherie is locked")
-        ui.onNodeWithText("Kino Rex").assertDoesNotExist()
+        ui.onNodeWithText("Moonlight Cinema").assertDoesNotExist()
         // Coming back after a short while does not ask again, after a longer one it does.
         ui.runOnUiThread { model.locked = false }
         for ((minutes, locked) in listOf(0L to false, 5L to true)) {
@@ -518,13 +518,15 @@ class AppTest {
         tap("Settings")
         ui.onNodeWithText("Links to reset your password go to anna@example.com.").performScrollTo()
         ui.screenshot("18-account")
+        ui.onNodeWithText("Privacy policy").performScrollTo().performClick()
+        assertEquals("https://github.com/kaespi/voucherie/blob/main/docs/privacy.md", shadowOf(ui.activity).nextStartedActivity.dataString)
     }
 
     @Test
     fun `create an account and share a coupon with a group`() {
         val url = startServer()
         samples()
-        waitFor("Kino Rex")
+        waitFor("Moonlight Cinema")
         createAccount(url)
         tap("New group")
         fillDialog("Name", "Family", "Create")
@@ -532,7 +534,7 @@ class AppTest {
         waitUntilDone()
         ui.screenshot("14-groups")
         tapIcon("Back")
-        tap("Orell Books")
+        tap("Corner Books")
         tapIcon("Share with a group")
         tap("Family")
         waitFor("Shared with “Family”")

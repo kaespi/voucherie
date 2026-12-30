@@ -547,6 +547,42 @@ class RepositoryTest {
     }
 
     @Test
+    fun `an account is deleted without the app, and nothing of others is lost`() = runBlocking {
+        val (anna, ben, group) = family()
+        anna.repo.createGroup("Alone")
+        val alone = anna.state.groups.single { it.name == "Alone" }.id
+        anna.add("Private", image = picture)
+        anna.add("In no common group", alone)
+        anna.add("From Anna", group, picture)
+        anna.syncOk()
+        ben.syncOk()
+
+        val api = ApiClient(url)
+        api.call("requestDeletion") { put("email", JsonPrimitive("nobody@example.com")) }
+        api.call("requestDeletion") { put("email", JsonPrimitive("anna@example.com")) }
+        val token = link("anna@example.com", "delete")
+        confirm(link("anna@example.com", "confirm")) // does not invalidate other links to the same address
+        assertEquals("bad_link", code { ben.repo.resetPassword(url, "anna@example.com", token, "new password 1") })
+        api.call("finishDeletion") { put("token", JsonPrimitive(token)) }
+        assertEquals("bad_link", code { api.call("finishDeletion") { put("token", JsonPrimitive(token)) } })
+        assertEquals("wrong_credentials", code { phone().repo.signIn(url, "anna@example.com", password) })
+        database("foreach (['vaults' => 2, 'items' => 1, 'images' => 1, 'users' => 1, 'emails' => 1, 'members' => 2] as \$t => \$n) if (\$p->query(\"SELECT COUNT(*) FROM \$t\")->fetchColumn() != \$n) exit(1);")
+
+        // Ben keeps the group and its coupons, and can do everything with it.
+        ben.syncOk()
+        assertEquals(setOf("From Anna"), ben.titles)
+        assertTrue(ben.state.groups.single().owned)
+        val other = phone()
+        other.repo.signIn(url, "ben@example.com", password)
+        assertNull(other.coupon("From Anna").updatedBy)
+        ben.repo.delete(ben.coupon("From Anna").id)
+        ben.syncOk()
+        ben.repo.deleteGroup(group)
+        assertFalse(anna.repo.sync())
+        assertEquals("coupons on the phone stay", 3, anna.titles.size)
+    }
+
+    @Test
     fun `strangers cannot use the reset`() = runBlocking {
         val anna = phone().also { it.register("anna") }
         confirm(link("anna@example.com", "confirm"))
@@ -577,7 +613,7 @@ class RepositoryTest {
 
     @Test
     fun `the pages behind the links show no secrets and are not cached`() {
-        for (page in listOf("reset", "confirm")) {
+        for (page in listOf("reset", "confirm", "delete")) {
             val connection = java.net.URL("$url/index.php?page=$page").openConnection() as java.net.HttpURLConnection
             assertEquals(200, connection.responseCode)
             assertTrue(connection.getHeaderField("Content-Security-Policy").startsWith("default-src 'none'"))

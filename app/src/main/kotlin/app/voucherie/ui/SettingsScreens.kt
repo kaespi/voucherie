@@ -1,5 +1,6 @@
 package app.voucherie.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import app.voucherie.AccountMode
 import app.voucherie.MainActivity
 import app.voucherie.MainViewModel
@@ -71,7 +73,22 @@ fun SettingsScreen(model: MainViewModel, state: AppState) {
         } else {
             AccountSection(model, account, unsent = state.coupons.count { it.pending })
         }
+        HorizontalDivider()
+        AboutSection(model)
     }
+}
+
+@Composable
+private fun AboutSection(model: MainViewModel) {
+    val context = LocalContext.current
+    fun browse(page: String) = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, (WEBSITE + page).toUri()))
+    } catch (_: ActivityNotFoundException) {
+        model.message(R.string.error_no_browser)
+    }
+    SectionTitle(str(R.string.section_about))
+    OutlinedButton({ browse("blob/main/docs/privacy.md") }, Modifier.fillMaxWidth()) { Text(str(R.string.privacy_policy)) }
+    OutlinedButton({ browse("blob/main/README.md#setting-up-the-server") }, Modifier.fillMaxWidth()) { Text(str(R.string.own_server)) }
 }
 
 @Composable
@@ -207,6 +224,7 @@ private fun AccountSection(model: MainViewModel, account: AccountInfo, unsent: I
 }
 
 private const val MIN_PASSWORD = 10
+private const val WEBSITE = "https://github.com/kaespi/voucherie/"
 
 @Composable
 private fun ChangePasswordDialog(onDismiss: () -> Unit, onForgot: () -> Unit, onChange: (old: String, new: String) -> Unit) {

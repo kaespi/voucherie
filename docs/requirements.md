@@ -91,3 +91,11 @@ The implementation is described in [SECURITY.md](SECURITY.md).
 |---|---|
 | H-1 | Shared data shall be stored online. |
 | H-2 | If no free, protected storage is available, an existing web server may be used (FTP folder, MySQL, PHP). |
+
+## 5. Publication (added later)
+
+| ID | Requirement |
+|---|---|
+| V-1 | The app shall be publishable for everyone on Google Play. |
+| V-2 | Accounts shall be deletable in the app and, as demanded by Google, in a browser. |
+| V-3 | Pull requests shall be validated, and releases shall be produced automatically. |

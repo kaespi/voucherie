@@ -83,5 +83,7 @@ The confirmed key is remembered, and a later change is refused.
 - Sign-in attempts are limited per user and address. Session tokens are stored only as hashes and expire
   after 180 days without use. Changing the password ends all other sessions.
 - New accounts need the registration code from `config.php`.
+- An account can also be deleted in a browser (`page.php`), with a link sent to its e-mail address, which works like the one for
+  resetting the password. Groups of the deleted user are taken over by another member, so that nobody loses coupons.
 - Deleting a coupon erases its contents, picture and document from the database. Only an empty marker remains, so that
   other phones learn about it. Your hosting provider's backups may keep the encrypted data for longer.

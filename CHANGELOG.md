@@ -3,6 +3,19 @@
 All notable changes to Voucherie, newest first. The version number applies to the app; changes to the server are
 mentioned where they matter.
 
+## 1.4 – 2026-12-30
+
+### Added
+- **Delete an account without the app**, for example after losing the phone: open `index.php?page=delete` on your server in a
+  browser. [Instructions](docs/delete-account.md)
+- The settings contain links to the [privacy policy](docs/privacy.md) and to the instructions for setting up a server.
+
+### Changed
+- Coupons that someone added to other people's groups no longer show that person's name after the account was deleted.
+
+### Update notes
+- Update the server for the first and the last item. `config.php` stays as it is. The app also works with a server of version 1.3.
+
 ## 1.3 – 2026-12-30
 
 ### Added

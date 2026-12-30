@@ -19,8 +19,8 @@ android {
         applicationId = "app.voucherie"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 6
+        versionName = "1.4"
         // The recognition of texts and codes is large, and phones with other processors are practically extinct.
         ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a")
     }

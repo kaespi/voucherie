@@ -214,6 +214,11 @@
     <string name="delete_account">Delete account</string>
     <string name="delete_account_text">Deletes your account and your private coupons from the server and this phone, forever. Coupons you added to other people’s groups stay there.</string>
 
+    <!-- About -->
+    <string name="section_about">About Voucherie</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="own_server">How to set up a server</string>
+
     <!-- Groups -->
     <string name="groups">Groups</string>
     <string name="groups_need_account">To share coupons, everyone needs an account on your server.</string>
@@ -272,6 +277,7 @@
     <string name="error_crypto">The answer of the server failed a security check.</string>
     <string name="error_no_gallery">This phone has no app to choose pictures.</string>
     <string name="error_no_files">This phone has no app to choose files.</string>
+    <string name="error_no_browser">This phone has no browser.</string>
     <string name="error_no_app">No app on this phone can open this file.</string>
     <string name="error_document">This file cannot be read.</string>
     <string name="error_document_too_large">This file is too large. Documents can have up to 5 MB.</string>

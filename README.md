@@ -118,8 +118,8 @@ GitHub runs all tests, with SQLite and with MariaDB, for every pull request.
 
    Creating a release with a new tag on the GitHub website works as well. The files are then added to it after a few minutes.
 
-GitHub then runs all tests again and publishes a release with the signed app, the server files and the entry from the
-changelog. Nothing is published if the tag does not match the version, a test fails or the key is not the usual one.
+GitHub then runs all tests again and publishes a release with the signed app, the same in the format for
+[Google Play](docs/play-store.md) (`.aab`), the server files and the entry from the changelog. Nothing is published if the tag does not match the version, a test fails or the key is not the usual one.
 
 This needs two secrets, to be set once under *Settings → Secrets and variables → Actions*:
 
@@ -137,4 +137,5 @@ If you use a key of your own, also put the SHA-256 digest of its certificate int
 | `core`   | Everything that does not need Android: encryption, synchronisation, search, reminders, reading and drawing codes, understanding the text on coupons, picture clean-up |
 | `app`    | The Android app (Jetpack Compose) |
 | `server` | The PHP server |
-| `docs`   | [How the data is protected](docs/SECURITY.md) |
+| `docs`   | [How the data is protected](docs/SECURITY.md), [privacy policy](docs/privacy.md), [publishing on Google Play](docs/play-store.md) |
+| `store`  | Pictures for Google Play |

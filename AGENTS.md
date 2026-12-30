@@ -10,6 +10,7 @@ Coupons may represent real money: **security and prevention of data loss take pr
 | [docs/requirements.md](docs/requirements.md) | before features are added or changed |
 | [docs/SECURITY.md](docs/SECURITY.md) | before encryption, accounts, groups, storage, notifications or the server are changed |
 | [README.md](README.md) | for server setup, usage and release signing |
+| [docs/play-store.md](docs/play-store.md), [docs/privacy.md](docs/privacy.md) | before the data collected, permissions or account deletion are changed |
 | [CHANGELOG.md](CHANGELOG.md) | before a version is released |
 
 These documents are to be updated in the same commit as the behaviour they describe.
@@ -75,7 +76,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 ## Pitfalls
 
 - **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices.
-  The only pages for browsers are those behind the links in e-mails (`page.php`). Status 401
+  The only pages for browsers are in `page.php`: those behind the links in e-mails, and the one for deleting an account. Status 401
   must not be returned, as it breaks the Java HTTP client; 403 is used. New error codes are to be mapped in
   `MainViewModel.errorText`.
 - **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous
@@ -92,6 +93,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 ## Conventions
 
 - Kotlin official code style; comments explain reasons rather than mechanics.
+- The addresses of `docs/privacy.md` and `docs/delete-account.md` are stated in the app and on Google Play and must not change.
 - Texts shown to users are kept in `strings.xml` and written in plain English.
 - Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
   permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
