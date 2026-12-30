@@ -3,6 +3,7 @@ package app.voucherie
 import android.app.Application
 import android.content.Context
 import app.voucherie.core.DeviceKey
+import app.voucherie.core.ReleaseSource
 import app.voucherie.core.Repository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,15 +20,20 @@ open class VoucherieApp : Application() {
     val repository by lazy { Repository(SqliteStore(this), createDeviceKey()) }
     val reminders by lazy { ReminderScheduler(this, repository, settings) }
 
+    val updates by lazy { Updates(this, settings, createReleaseSource()) }
+
     val scanner by lazy { CouponScanner(createPictureReader()) }
 
     protected open fun createPictureReader(): PictureReader = MlKitReader
+    protected open fun createReleaseSource() = ReleaseSource()
     protected open fun createDeviceKey(): DeviceKey = KeystoreKey()
 
     override fun onCreate() {
         super.onCreate()
         reminders.createChannel()
         reminders.scheduleNext()
+        updates.createChannel()
+        updates.schedule()
         scope.launch {
             repository.state.filter { it.loaded }.map { it.account?.signedOut == false }.distinctUntilChanged()
                 .collect { signedIn -> SyncWorker.setPeriodic(this@VoucherieApp, signedIn) }

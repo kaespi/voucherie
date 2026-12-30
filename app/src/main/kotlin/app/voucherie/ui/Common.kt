@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import app.voucherie.MainViewModel
 import app.voucherie.R
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.CodeMatrix
@@ -284,6 +286,11 @@ fun Hint(text: String, modifier: Modifier = Modifier, icon: @Composable (() -> U
             action?.invoke()
         }
     }
+}
+
+@Composable
+fun UpdateHint(model: MainViewModel, version: String) = Hint(str(R.string.update_available, version) + " " + str(R.string.update_text), icon = { Icon(Icons.Outlined.SystemUpdate, null) }) {
+    TextButton({ model.installUpdate() }, enabled = !model.busy) { Text(str(R.string.install)) }
 }
 
 /** For screens that are always white or always black, whatever the theme. */

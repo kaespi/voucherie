@@ -1,4 +1,4 @@
-# Pushing a tag such as v1.3 publishes a release with the signed app and the server files.
+# Pushing a tag such as v1.3 publishes a release with the signed app and the server files. Installed apps update themselves from it.
 # The secrets KEYSTORE_BASE64 and KEYSTORE_PROPERTIES are explained in the README.
 name: Release
 
@@ -65,6 +65,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           mkdir release
+          # Installed apps look for exactly this name (Releases.kt).
           cp app/build/outputs/apk/release/app-release.apk "release/voucherie-$version.apk"
           git archive --format=zip --output="release/voucherie-server-$version.zip" HEAD:server
           # Android refuses to update an app that was signed with another key.
@@ -77,6 +78,12 @@ jobs:
         env:
           CERTIFICATE: 46d388ee654fb9fed5b90dc5238c6d2430b5a7ced691a897ff74241071d9a449
       - name: Publish release
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "Voucherie ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        run: |
+          # The tag may also have been created together with a release on the website. Its text is then left as it is.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "Voucherie ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

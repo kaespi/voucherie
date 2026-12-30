@@ -88,6 +88,19 @@ final class Reset
             "mailbox first, and then reset the one of Voucherie.\n");
     }
 
+    public function mailDeletion(string $email, string $token): bool
+    {
+        return $this->mail($email, 'Delete your account',
+            "Hello,\n\nopen this link to delete your Voucherie account and your private coupons from the server, forever:\n\n" .
+            $this->link('delete', $token) . "\n\nIt is valid for one hour. If you did not ask for it, please ignore this message.\n");
+    }
+
+    public function mailDeleted(string $email): bool
+    {
+        return $this->mail($email, 'Your account was deleted',
+            "Hello,\n\nyour Voucherie account and your private coupons were deleted from the server.\n");
+    }
+
     public function mailAddressChanged(string $email): bool
     {
         return $this->mail($email, 'Your e-mail address was changed',

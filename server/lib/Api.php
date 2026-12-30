@@ -27,11 +27,11 @@ final class Api
     private const MAX_BLOB = 100_000;
     private const MAX_KEY = 500;
 
-    private const RESET_SECONDS = 3600;
+    private const LINK_SECONDS = 3600;
     private const CONFIRM_SECONDS = 7 * 86400;
 
     private const PUBLIC_ACTIONS = ['info', 'prelogin', 'register', 'login', 'recover', 'resetPassword', 'confirmEmail',
-        'requestReset', 'openReset', 'finishReset'];
+        'requestReset', 'openReset', 'finishReset', 'requestDeletion', 'finishDeletion'];
     private const USER_ACTIONS = ['logout', 'changePassword', 'setEmail', 'resendConfirmation', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
         'getImage', 'putDocument', 'getDocument', 'createGroup', 'renameGroup', 'deleteGroup', 'lookupUser', 'invite', 'acceptInvite', 'removeMember'];
 
@@ -216,7 +216,7 @@ final class Api
         $this->requireFree($link['email'], (int)$link['user_id']);
         $this->db->run('UPDATE emails SET email = new_email, spare_key = new_spare_key WHERE user_id = ?', [$link['user_id']]);
         $this->db->run('UPDATE emails SET new_email = NULL, new_spare_key = NULL WHERE user_id = ?', [$link['user_id']]);
-        $this->db->run('DELETE FROM links WHERE user_id = ?', [$link['user_id']]);
+        $this->db->run("DELETE FROM links WHERE user_id = ? AND (kind = 'confirm' OR email <> ?)", [$link['user_id'], $link['email']]);
     }
 
     private function notifyOldAddress(array $link): ?Closure
@@ -225,8 +225,52 @@ final class Api
         return $old === null || $old === $link['email'] ? null : fn() => $this->reset->mailAddressChanged($old);
     }
 
-    /** Always gives the same answer, so that nobody can find out who has an account. */
     private function requestReset(): array
+    {
+        return $this->requestLink(function (array $user, string $email) {
+            if ($this->reset->open($user['spare_key'] ?? $user['new_spare_key'], $user['username'], $email) === null) {
+                error_log('voucherie: a password cannot be reset, because reset_key in config.php has changed');
+                return;
+            }
+            $this->reset->mailReset($email, $this->newLink((int)$user['id'], 'reset', $email));
+        });
+    }
+
+    /** For people who no longer have the app, see page.php. */
+    private function requestDeletion(): array
+    {
+        return $this->requestLink(fn(array $user, string $email) =>
+            $this->reset->mailDeletion($email, $this->newLink((int)$user['id'], 'delete', $email)));
+    }
+
+    /**
+     * Unlike in the app, owning groups is no obstacle, as there would be no way to delete them: another member takes
+     * them over. Groups without other members are deleted together with their coupons.
+     */
+    private function finishDeletion(): array
+    {
+        $this->throttle(['link:' . $this->ip => 60]);
+        $link = $this->useLink('delete', function (array $link) {
+            $id = (int)$link['user_id'];
+            foreach ($this->db->all("SELECT id FROM vaults WHERE owner_id = ? AND kind = 'group'", [$id]) as $group) {
+                $this->nextSeq($group['id']); // locks the group
+                $heir = $this->db->row("SELECT user_id FROM members WHERE vault_id = ? AND user_id <> ? AND status = 'active' ORDER BY user_id LIMIT 1",
+                    [$group['id'], $id]);
+                if ($heir) {
+                    $this->db->run('UPDATE vaults SET owner_id = ? WHERE id = ?', [$heir['user_id'], $group['id']]);
+                }
+            }
+            $this->eraseUser($id, $link['username']);
+        });
+        $this->later = fn() => $this->reset->mailDeleted($link['email']);
+        return [];
+    }
+
+    /**
+     * Calls $send for the user with the given address, after the answer has been sent. That is always the same, so that
+     * nobody can find out who has an account.
+     */
+    private function requestLink(Closure $send): array
     {
         $this->requireReset();
         $email = $this->email();
@@ -237,16 +281,7 @@ final class Api
             'SELECT u.id, u.username, e.* FROM emails e JOIN users u ON u.id = e.user_id
                 WHERE e.email = ? OR (e.email IS NULL AND e.new_email = ?) ORDER BY e.email IS NULL, u.username <> ? LIMIT 1',
             [$email, $email, $email]);
-        $this->later = function () use ($found, $email) {
-            if (!$found) {
-                return;
-            }
-            if ($this->reset->open($found['spare_key'] ?? $found['new_spare_key'], $found['username'], $email) === null) {
-                error_log('voucherie: a password cannot be reset, because reset_key in config.php has changed');
-                return;
-            }
-            $this->reset->mailReset($email, $this->newLink((int)$found['id'], 'reset', $email));
-        };
+        $this->later = $found ? fn() => $send($found, $email) : null;
         return [];
     }
 
@@ -294,7 +329,7 @@ final class Api
             'SELECT l.*, u.username, u.wrapped_private_key, e.email AS confirmed_email, e.spare_key, e.new_email, e.new_spare_key
                 FROM links l JOIN users u ON u.id = l.user_id JOIN emails e ON e.user_id = l.user_id
                 WHERE l.token_hash = ? AND l.kind = ? AND l.created_at > ?',
-            [$this->reset->tokenHash($token), $kind, time() - ($kind === 'reset' ? self::RESET_SECONDS : self::CONFIRM_SECONDS)]);
+            [$this->reset->tokenHash($token), $kind, time() - ($kind === 'confirm' ? self::CONFIRM_SECONDS : self::LINK_SECONDS)]);
         $valid = $link && ($kind === 'confirm' || $link['confirmed_email'] === null
             ? $link['new_email'] === $link['email'] : $link['confirmed_email'] === $link['email']);
         return $valid ? $link : throw new ApiError(410, 'bad_link');
@@ -364,9 +399,16 @@ final class Api
             if ($this->db->row("SELECT id FROM vaults WHERE owner_id = ? AND kind = 'group'", [$this->user['id']])) {
                 throw new ApiError(409, 'owns_groups');
             }
-            $this->db->run('DELETE FROM users WHERE id = ?', [$this->user['id']]); // cascades
+            $this->eraseUser((int)$this->user['id'], $this->user['username']);
             return [];
         });
+    }
+
+    /** Within a transaction: private coupons go with the user, those in other people's groups stay, but no longer name them. */
+    private function eraseUser(int $id, string $username): void
+    {
+        $this->db->run("UPDATE items SET updated_by = '' WHERE updated_by = ?", [$username]);
+        $this->db->run('DELETE FROM users WHERE id = ?', [$id]); // cascades
     }
 
     // ---- coupons --------------------------------------------------------------------------
@@ -742,7 +784,7 @@ final class Api
         return [
             'id' => $row['id'], 'vaultId' => $row['vault_id'], 'rev' => (int)$row['rev'],
             'deleted' => (bool)$row['deleted'], 'blob' => $row['item_blob'], 'imageId' => $row['image_id'],
-            'updatedBy' => $row['updated_by'],
+            'updatedBy' => $row['updated_by'] === '' ? null : $row['updated_by'],
         ];
     }
 

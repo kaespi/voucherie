@@ -214,6 +214,23 @@
     <string name="delete_account">Delete account</string>
     <string name="delete_account_text">Deletes your account and your private coupons from the server and this phone, forever. Coupons you added to other people’s groups stay there.</string>
 
+    <!-- About -->
+    <string name="section_about">About Voucherie</string>
+    <string name="version">Version %1$s</string>
+    <string name="auto_update">Install updates automatically</string>
+    <string name="auto_update_text">Voucherie asks GitHub for new versions, and downloads them over Wi-Fi. Nothing about you or your coupons is sent.</string>
+    <string name="allow_updates">Android asks you before every update, unless you allow Voucherie to install apps. It only installs itself.</string>
+    <string name="check_update">Check for updates</string>
+    <string name="up_to_date">You have the latest version</string>
+    <string name="update_available">Voucherie %1$s is available.</string>
+    <string name="update_text">Voucherie closes while it is updated. Your coupons stay.</string>
+    <string name="update_tap">Tap to install it</string>
+    <string name="install">Install</string>
+    <string name="channel_updates">New versions</string>
+    <string name="error_update">The update could not be installed. Please try again later.</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="own_server">How to set up a server</string>
+
     <!-- Groups -->
     <string name="groups">Groups</string>
     <string name="groups_need_account">To share coupons, everyone needs an account on your server.</string>
@@ -272,6 +289,7 @@
     <string name="error_crypto">The answer of the server failed a security check.</string>
     <string name="error_no_gallery">This phone has no app to choose pictures.</string>
     <string name="error_no_files">This phone has no app to choose files.</string>
+    <string name="error_no_browser">This phone has no browser.</string>
     <string name="error_no_app">No app on this phone can open this file.</string>
     <string name="error_document">This file cannot be read.</string>
     <string name="error_document_too_large">This file is too large. Documents can have up to 5 MB.</string>

@@ -10,6 +10,7 @@ Coupons may represent real money: **security and prevention of data loss take pr
 | [docs/requirements.md](docs/requirements.md) | before features are added or changed |
 | [docs/SECURITY.md](docs/SECURITY.md) | before encryption, accounts, groups, storage, notifications or the server are changed |
 | [README.md](README.md) | for server setup, usage and release signing |
+| [docs/play-store.md](docs/play-store.md), [docs/privacy.md](docs/privacy.md) | before the data collected, permissions or account deletion are changed |
 | [CHANGELOG.md](CHANGELOG.md) | before a version is released |
 
 These documents are to be updated in the same commit as the behaviour they describe.
@@ -59,12 +60,15 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
   ML Kit that report to Google must remain removed in `AndroidManifest.xml`.
 - Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
   blocked in the app itself.
+- Updates are downloaded from the releases of this repository only. No data about the user may be sent with the request.
 - `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
 - The signing key must be available to the release workflow only, never to pull requests. Actions are pinned to commit IDs.
 - `server/config.php`, `keystore.properties` and `*.jks` must never be committed.
 
 ## Behaviour to be preserved
 
+- An update closes the app. It must not be installed in the background while the app is in use or a coupon is being entered
+  (`Updates.inUse`).
 - Edits are saved locally first; all functions except accounts and groups work offline.
 - Each coupon belongs to exactly one vault: the private one or that of a group. It receives a new ID when moved.
 - If an amount is changed on two phones, the lower one is kept. Conflicting edits are marked for review. Deletion prevails
@@ -75,7 +79,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 ## Pitfalls
 
 - **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices.
-  The only pages for browsers are those behind the links in e-mails (`page.php`). Status 401
+  The only pages for browsers are in `page.php`: those behind the links in e-mails, and the one for deleting an account. Status 401
   must not be returned, as it breaks the Java HTTP client; 403 is used. New error codes are to be mapped in
   `MainViewModel.errorText`.
 - **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous
@@ -86,12 +90,16 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
   when pictures are chosen or permissions are requested.
 - **App lock:** the current screen is replaced when the app locks. Work that must continue is to be started with
   `MainViewModel.run`, not in a composable.
+- **Updates:** they are installed silently only if the user has allowed the app to install apps (`canInstallSilently`). A release is installed on all phones within about a day (`Updates.kt`), often before the server is updated. Each version of
+  the app must therefore work with the previous version of the server. The names of the tag (`v1.4`) and of the file
+  (`voucherie-1.4.apk`) are expected by installed apps and must not change, nor may the package name or the signing key.
 - **Robolectric:** the camera, ML Kit, Android Keystore and system dialogs are not covered. Related changes are to be checked on
   a device or emulator.
 
 ## Conventions
 
 - Kotlin official code style; comments explain reasons rather than mechanics.
+- The addresses of `docs/privacy.md` and `docs/delete-account.md` are stated in the app and must not change.
 - Texts shown to users are kept in `strings.xml` and written in plain English.
 - Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
   permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub

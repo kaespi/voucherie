@@ -76,7 +76,7 @@ try {
     }
 
     $page = $_GET['page'] ?? null;
-    if ($page === 'reset' || $page === 'confirm') {
+    if (in_array($page, ['reset', 'confirm', 'delete'], true)) {
         require __DIR__ . '/lib/page.php';
         showPage($page);
     }

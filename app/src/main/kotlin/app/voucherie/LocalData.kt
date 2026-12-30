@@ -11,6 +11,7 @@ import androidx.core.content.edit
 import app.voucherie.core.DeviceKey
 import app.voucherie.core.ItemRecord
 import app.voucherie.core.LocalStore
+import app.voucherie.core.Release
 import app.voucherie.core.ReminderSettings
 import app.voucherie.core.SortBy
 import kotlinx.serialization.json.Json
@@ -162,6 +163,18 @@ class Settings(context: Context) {
     var askedForNotifications: Boolean
         get() = prefs.getBoolean("askedForNotifications", false)
         set(value) = prefs.edit { putBoolean("askedForNotifications", value) }
+
+    var autoUpdate: Boolean
+        get() = prefs.getBoolean("autoUpdate", true)
+        set(value) = prefs.edit { putBoolean("autoUpdate", value) }
+
+    var availableUpdate: Release?
+        get() = prefs.getString("availableUpdate", null)?.let(Release::fromJson)
+        set(value) = prefs.edit { putString("availableUpdate", value?.toJson()) }
+
+    var notifiedUpdate: String?
+        get() = prefs.getString("notifiedUpdate", null)
+        set(value) = prefs.edit { putString("notifiedUpdate", value) }
 
     /** How large codes were last shown, 0..1. Whatever suited the last scanner probably suits the next one. */
     var codeSize: Float

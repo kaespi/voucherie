@@ -43,6 +43,7 @@ class MainActivity : FragmentActivity() {
 
     private fun follow(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return // seen already
+        if (intent.getBooleanExtra(EXTRA_UPDATE, false)) model.showUpdate()
         intent.getStringExtra(EXTRA_COUPON)?.let(model::openFromNotification)
         if (intent.data?.scheme == "voucherie") model.openResetLink(intent.dataString.orEmpty())
     }
@@ -78,6 +79,7 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_COUPON = "coupon"
+        const val EXTRA_UPDATE = "update"
         private const val LOCK_AFTER_MS = 60_000L
         private const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 
