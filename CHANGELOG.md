@@ -3,6 +3,26 @@
 All notable changes to Voucherie, newest first. The version number applies to the app; changes to the server are
 mentioned where they matter.
 
+## 1.3 – 2026-12-30
+
+### Added
+- **Reset a forgotten password by e-mail**: *Forgot password* sends you a link. Open it on your phone and choose a new
+  password; your coupons are still there. The link is valid for one hour and works once.
+- The e-mail address can be changed in the settings. The new one counts as soon as it is confirmed.
+
+### Changed
+- You create an account and sign in with your **e-mail address** instead of a user name.
+- There are no recovery codes any more.
+- For the link to work, the server keeps an encrypted spare key to your coupons. A stolen copy of the database still reveals
+  nothing, but someone who controls the server or your mailbox could get at your coupons.
+  [More about this](docs/SECURITY.md#forgotten-passwords)
+
+### Update notes
+- **The server must be updated first**, then the app on all phones. Three new settings are needed in `config.php`: `url`,
+  `mail_from` and `reset_key` (see `config.sample.php`). Without them everything else works, but no accounts can be created.
+- Existing accounts keep their user name, and nothing changes for them until you add an e-mail address in the settings.
+  The app reminds you. Until then, a forgotten password can only be reset with version 1.2 of the app and the recovery code.
+
 ## 1.2.1 – 2026-12-30
 
 ### Added

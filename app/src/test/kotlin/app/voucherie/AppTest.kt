@@ -37,6 +37,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
 import app.voucherie.core.CouponData
@@ -49,6 +50,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -444,8 +446,10 @@ class AppTest {
     private fun startServer(): String {
         val port = ServerSocket(0).use { it.localPort }
         val config = File(dir, "config.php")
-        config.writeText("<?php return ['db_dsn' => 'sqlite:$dir/db.sqlite', 'registration_code' => 'family', 'allow_insecure_http' => true];")
-        server = ProcessBuilder("php", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
+        config.writeText("<?php return ['db_dsn' => 'sqlite:$dir/db.sqlite', 'registration_code' => 'family', 'allow_insecure_http' => true, " +
+            "'url' => 'http://127.0.0.1:$port', 'mail_from' => 'voucherie@example.com', 'reset_key' => '${"k".repeat(32)}'];")
+        File(dir, "sendmail").writeText("cat >> $dir/mails")
+        server = ProcessBuilder("php", "-d", "sendmail_path=sh $dir/sendmail", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
             .apply { environment()["VOUCHERIE_CONFIG"] = config.path }.redirectErrorStream(true).redirectOutput(File(dir, "log")).start()
         repeat(100) {
             if (runCatching { Socket("127.0.0.1", port).close() }.isSuccess) return "http://127.0.0.1:$port"
@@ -460,29 +464,71 @@ class AppTest {
         dir.deleteRecursively()
     }
 
-    @Test
-    fun `create an account and share a coupon with a group`() {
-        val url = startServer()
-        samples()
-        waitFor("Kino Rex")
+    private fun createAccount(url: String) {
         tapIcon("More")
         tap("Groups")
         tap("Create account")
         ui.onNodeWithText("Server address").performTextInput(url)
         ui.onNodeWithText("Registration code").performTextInput("family")
-        ui.onNodeWithText("User name").performTextInput("Anna")
+        ui.onNodeWithText("E-mail address").performTextInput("Anna@example.com")
         ui.onNodeWithText("Password").performTextInput("too short")
         ui.screenshot("12-register")
         ui.onNode(hasText("Create account") and hasClickAction()).assertIsNotEnabled()
         ui.onNodeWithText("Password").performTextReplacement("correct horse battery")
-        ui.onNode(hasText("Create account") and hasClickAction()).performClick()
-        waitFor("Write down your recovery code")
-        ui.screenshot("13-recovery")
-        tap("I wrote it down")
+        ui.onNode(hasText("Create account") and hasClickAction()).performScrollTo().performClick()
+        waitFor("New group")
         waitUntilDone()
+    }
+
+    @Test
+    fun `reset a forgotten password with the link from the e-mail`() {
+        val url = startServer()
+        createAccount(url)
+        tapIcon("Back")
+        waitFor("Please confirm your e-mail address")
+        ui.screenshot("13-confirm")
+        runBlocking {
+            repository.save(null, repository.state.value.privateVaultId, CouponData("Kept"))
+            assertTrue(repository.sync())
+            repository.signOut()
+        }
+        ui.onNodeWithText("Kept").assertDoesNotExist()
+        tapIcon("More")
+        tap("Groups")
+        tap("Sign in")
+        tap("Forgot password")
+        ui.onNodeWithText("Server address").performTextInput(url)
+        ui.onNodeWithText("E-mail address").performTextInput("anna@example.com")
+        tap("Send link")
+        waitFor("If there is an account for anna@example.com")
+        ui.screenshot("16-link-requested")
+        ui.waitUntil(5000) { "page=reset#" in File(dir, "mails").readText() }
+        val token = File(dir, "mails").readText().substringAfter("page=reset#").take(64)
+        val link = Intent.parseUri("intent://reset/$token#Intent;scheme=voucherie;package=app.voucherie;end", Intent.URI_INTENT_SCHEME) // as in page.php
+        assertNotNull(ui.activity.packageManager.resolveActivity(link.addCategory(Intent.CATEGORY_BROWSABLE), 0))
+        ui.runOnUiThread { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(ui.activity, link) }
+        waitFor("New password")
+        ui.onNodeWithText("New password").performTextInput("new password 1")
+        ui.screenshot("17-new-password")
+        tap("Set password")
+        waitFor("Kept")
+        waitUntilDone()
+        ui.onNodeWithText("Please confirm your e-mail address", substring = true).assertDoesNotExist()
+        tapIcon("More")
+        tap("Settings")
+        ui.onNodeWithText("Links to reset your password go to anna@example.com.").performScrollTo()
+        ui.screenshot("18-account")
+    }
+
+    @Test
+    fun `create an account and share a coupon with a group`() {
+        val url = startServer()
+        samples()
+        waitFor("Kino Rex")
+        createAccount(url)
         tap("New group")
         fillDialog("Name", "Family", "Create")
-        waitFor("anna (you)")
+        waitFor("anna@example.com (you)")
         waitUntilDone()
         ui.screenshot("14-groups")
         tapIcon("Back")

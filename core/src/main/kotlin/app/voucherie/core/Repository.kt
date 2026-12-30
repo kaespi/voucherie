@@ -21,8 +21,11 @@ import java.security.GeneralSecurityException
 data class Group(val id: String, val name: String, val owned: Boolean, val members: List<Member>)
 data class Invite(val vaultId: String, val groupName: String, val fromUsername: String, val safetyCode: String)
 
-/** @property signedOut the server no longer accepts our session; coupons stay usable but do not sync */
-data class AccountInfo(val username: String, val serverUrl: String, val signedOut: Boolean, val publicKey: ByteArray) {
+/**
+ * @property signedOut the server no longer accepts our session; coupons stay usable but do not sync
+ * @property email null if the server cannot reset passwords
+ */
+data class AccountInfo(val username: String, val serverUrl: String, val signedOut: Boolean, val publicKey: ByteArray, val email: EmailStatus?) {
     val safetyCode: String get() = Crypto.safetyCode(username, publicKey)
     val contactCode: String get() = ContactCode(username, publicKey).toString()
 }
@@ -35,6 +38,7 @@ data class AppState(
     val groups: List<Group> = emptyList(),
     val invites: List<Invite> = emptyList(),
     val account: AccountInfo? = null,
+    val resetRequest: ResetRequest? = null,
     val syncing: Boolean = false,
     val syncError: Exception? = null,
 ) {
@@ -93,6 +97,7 @@ class Repository(
     private val entries = LinkedHashMap<String, Entry>()
     private var ownFolders = emptyList<String>()
     private var invites = emptyList<RemoteInvite>()
+    private var resetRequest: ResetRequest? = null
 
     // ---- loading and publishing state ------------------------------------------------------
 
@@ -133,6 +138,7 @@ class Repository(
         ownFolders = store.getValue(KEY_FOLDERS)?.let {
             json.decodeFromString(ListSerializer(String.serializer()), deviceKey.unwrap(it.unb64()).decodeToString())
         }.orEmpty()
+        resetRequest = store.getValue(KEY_RESET)?.let { json.decodeFromString(ResetRequest.serializer(), deviceKey.unwrap(it.unb64()).decodeToString()) }
         entries.clear()
         for (record in store.loadItems()) decode(record)?.let { entries[record.id] = it }
     }
@@ -142,6 +148,7 @@ class Repository(
         store.loadItems().forEach { store.removeItem(it.id) }
         store.fileIds().forEach(store::deleteFile)
         store.putValue(KEY_TRUSTED, null)
+        saveResetRequest(null)
         entries.clear()
         invites = emptyList()
         val vaultId = Crypto.newId()
@@ -169,7 +176,8 @@ class Repository(
                         Invite(invite.vaultId, name, invite.fromUsername, Crypto.safetyCode(invite.fromUsername, invite.fromPublicKey.unb64()))
                     }
                 },
-                account = account.username?.let { AccountInfo(it, account.serverUrl!!, account.signedOut, account.publicKey) },
+                account = account.username?.let { AccountInfo(it, account.serverUrl!!, account.signedOut, account.publicKey, account.email) },
+                resetRequest = resetRequest,
             )
         }
     }
@@ -296,42 +304,46 @@ class Repository(
 
     /**
      * Creates an account on the server; coupons entered so far are uploaded by the next [sync].
-     * @return the recovery code, which has to be shown to the user: it is not stored anywhere
+     * @return whether the mail for confirming the address could be sent
      */
-    suspend fun register(serverUrl: String, registrationCode: String, username: String, password: String): String = network {
+    suspend fun register(serverUrl: String, registrationCode: String, email: String, password: String): Boolean = network {
         val url = ApiClient.normalizeUrl(serverUrl)
-        val name = normalizeUsername(username)
-        val api = ApiClient(url).also { it.checkIsVoucherie() }
+        val name = normalizeEmail(email) // the first address also becomes the user name
+        val api = ApiClient(url).also { it.checkIsVoucherie(ApiClient.WITH_EMAIL) }
         val local = locked { check(account.username == null); account }
         val wrappedVaultKey = locked { vaults.getValue(local.privateVaultId).record.wrappedKey }
         val accountKey = local.accountKey.unb64()
-        val recoveryCode = RecoveryCode.generate()
-        val recovery = newRecovery(name, recoveryCode, accountKey)
         val credentials = newCredentials(name, password, accountKey)
         val answer = api.call("register", RegisterAnswer.serializer()) {
             put("code", registrationCode.trim())
-            put("username", name)
+            put("email", name)
+            put("accountKey", accountKey.b64()) // the spare key, see [setEmail]
             credentials()
-            recovery()
             put("publicKey", local.publicKey.b64())
             put("wrappedPrivateKey", Crypto.encrypt(accountKey, local.privateKey.unb64(), "private-key").b64())
             put("vaultId", local.privateVaultId)
             put("wrappedVaultKey", wrappedVaultKey)
         }
-        locked { saveAccount(local.copy(serverUrl = url, username = name, userId = answer.userId, token = answer.token)) }
-        recoveryCode
+        locked {
+            saveAccount(local.copy(serverUrl = url, username = name, userId = answer.userId, token = answer.token, email = EmailStatus(pending = name)))
+        }
+        answer.mailSent
     }
 
-    /** Signs in. Coupons entered on this phone before are added to the account. */
-    suspend fun signIn(serverUrl: String, username: String, password: String) = network {
+    /**
+     * Signs in. Coupons entered on this phone before are added to the account.
+     * @param login the e-mail address, or the user name of an account from the time before there were addresses
+     */
+    suspend fun signIn(serverUrl: String, login: String, password: String) = network {
         val url = ApiClient.normalizeUrl(serverUrl)
-        val name = normalizeUsername(username)
+        val typed = normalizeUsername(login)
         val api = ApiClient(url).also { it.checkIsVoucherie() }
-        val keys = passwordKeys(api, name, password)
+        val keys = passwordKeys(api, typed, password)
         val answer = api.call("login", LoginAnswer.serializer()) {
-            put("username", name)
+            put("username", typed)
             put("authKey", keys.auth.b64())
         }
+        val name = answer.username ?: typed
         val accountKey = Crypto.decrypt(keys.wrap, answer.accountKeyPw.unb64(), "account-key|password|$name")
         val current = locked { account }
         if (current.username == name && current.accountKey == accountKey.b64()) {
@@ -363,22 +375,64 @@ class Repository(
         }
     }
 
-    /** Sets a new password with the recovery code. Other phones have to sign in again. */
-    suspend fun resetPassword(serverUrl: String, username: String, recoveryCode: String, newPassword: String) = withContext(io) {
-        val name = normalizeUsername(username)
-        val api = ApiClient(ApiClient.normalizeUrl(serverUrl)).also { it.checkIsVoucherie() }
-        val recovery = PasswordKeys.fromRecoveryCode(recoveryCode)
-        val answer = api.call("recover", RecoverAnswer.serializer()) {
-            put("username", name)
-            put("recoveryAuthKey", recovery.auth.b64())
-        }
-        val accountKey = Crypto.decrypt(recovery.wrap, answer.accountKeyRec.unb64(), "account-key|recovery|$name")
-        val credentials = newCredentials(name, newPassword, accountKey)
-        api.call("resetPassword") {
-            put("username", name)
-            put("recoveryAuthKey", recovery.auth.b64())
+    /** Has a link sent to [email], with which [resetPassword] works. Whether there is such an account is not revealed. */
+    suspend fun requestReset(serverUrl: String, email: String) = withContext(io) {
+        val request = ResetRequest(ApiClient.normalizeUrl(serverUrl), normalizeEmail(email))
+        val api = ApiClient(request.serverUrl).also { it.checkIsVoucherie(ApiClient.WITH_EMAIL) }
+        api.call("requestReset") { put("email", request.email) }
+        locked { saveResetRequest(request) }
+    }
+
+    /**
+     * Sets a new password with the secret from the link. All phones have to sign in again, including this one.
+     *
+     * The link does not say which server it belongs to: anybody could make up a link that leads to their own
+     * server. The user's own input has to be used for [serverUrl] and [email].
+     */
+    suspend fun resetPassword(serverUrl: String, email: String, token: String, newPassword: String) = withContext(io) {
+        val address = normalizeEmail(email)
+        val api = ApiClient(ApiClient.normalizeUrl(serverUrl)).also { it.checkIsVoucherie(ApiClient.WITH_EMAIL) }
+        val answer = api.call("openReset", ResetAnswer.serializer()) { put("token", token) }
+        val current = locked { account.username }
+        if (answer.email != address || (current != null && current != answer.username)) throw ApiException(200, "link_of_other_account")
+        val accountKey = answer.accountKey.unb64()
+        // The new password replaces the only other copy of the key. A wrong one would lock the coupons away for good.
+        Crypto.decrypt(accountKey, answer.wrappedPrivateKey.unb64(), "private-key")
+        val credentials = newCredentials(answer.username, newPassword, accountKey)
+        api.call("finishReset") {
+            put("token", token)
             credentials()
         }
+        locked { saveResetRequest(null) }
+    }
+
+    private fun saveResetRequest(request: ResetRequest?) {
+        resetRequest = request
+        store.putValue(KEY_RESET, request?.let { deviceKey.wrap(json.encodeToString(ResetRequest.serializer(), it).toByteArray()).b64() })
+    }
+
+    /**
+     * Sets the address for resetting the password; it counts once the link sent to it has been opened.
+     *
+     * This hands the account key to the server, which encrypts it (server/lib/Reset.php). It must therefore only
+     * happen when the user asks for it, never because the server does.
+     */
+    suspend fun setEmail(email: String, password: String) = network {
+        val account = locked { account }
+        val address = normalizeEmail(email)
+        val api = api(account).also { it.checkIsVoucherie(ApiClient.WITH_EMAIL) }
+        val keys = passwordKeys(api, account.username!!, password)
+        api.call("setEmail") {
+            put("authKey", keys.auth.b64())
+            put("email", address)
+            put("accountKey", account.accountKey)
+        }
+        locked { saveAccount(this.account.copy(email = EmailStatus(this.account.email?.confirmed, address))) }
+    }
+
+    /** Sends the mail for confirming the address again. */
+    suspend fun resendConfirmation() = network {
+        api(locked { account }).call("resendConfirmation")
         Unit
     }
 
@@ -393,20 +447,6 @@ class Repository(
             credentials()
         }
         Unit
-    }
-
-    /** Creates a new recovery code, to be shown to the user, and invalidates the old one. */
-    suspend fun changeRecoveryCode(password: String): String = network {
-        val account = locked { account }
-        val api = api(account)
-        val keys = passwordKeys(api, account.username!!, password)
-        val code = RecoveryCode.generate()
-        val recovery = newRecovery(account.username, code, account.accountKey.unb64())
-        api.call("changeRecovery") {
-            put("authKey", keys.auth.b64())
-            recovery()
-        }
-        code
     }
 
     /** Removes everything from this phone. The account and its coupons stay on the server. */
@@ -444,15 +484,9 @@ class Repository(
         }
     }
 
-    private fun newRecovery(username: String, code: String, accountKey: ByteArray): JsonObjectBuilder.() -> Unit {
-        val keys = PasswordKeys.fromRecoveryCode(code)
-        return {
-            put("recoveryAuthKey", keys.auth.b64())
-            put("accountKeyRec", Crypto.encrypt(keys.wrap, accountKey, "account-key|recovery|$username").b64())
-        }
-    }
-
     private fun normalizeUsername(name: String) = name.trim().lowercase()
+
+    private fun normalizeEmail(email: String): String = normalizeUsername(email).also { if (!EMAIL.matches(it) || it.length > 64) throw InvalidEmail() }
 
     // ---- groups ----------------------------------------------------------------------------
 
@@ -477,7 +511,7 @@ class Repository(
     /** Only possible while no coupons are in the group. */
     suspend fun deleteGroup(id: String) = changeGroups { api -> api.call("deleteGroup") { put("id", id) } }
 
-    /** Finds a user by name. */
+    /** Finds a user by e-mail address or user name. */
     suspend fun findUser(username: String): Contact = network {
         val user = api(locked { account }).call("lookupUser", UserAnswer.serializer()) { put("username", normalizeUsername(username)) }
         val key = user.publicKey.unb64()
@@ -595,6 +629,7 @@ class Repository(
     private fun applyRemote(answer: SyncAnswer) {
         if (answer.vaults.none { it.id == account.privateVaultId }) throw IOException("The server lost the private coupons")
         invites = answer.invites
+        if (answer.email != account.email) saveAccount(account.copy(email = answer.email))
         // Coupons moved into a group that is gone in the meantime, but never uploaded, exist only here: keep them.
         val gone = vaults.keys - answer.vaults.map { it.id }.toSet()
         for (entry in entries.values.filter { it.record.vaultId in gone }) {
@@ -828,6 +863,8 @@ class Repository(
         const val KEY_VAULTS = "vaults"
         const val KEY_FOLDERS = "folders"
         const val KEY_TRUSTED = "trusted"
+        const val KEY_RESET = "reset"
+        val EMAIL = Regex("[a-z0-9_+][a-z0-9._+-]*@[a-z0-9-]+(\\.[a-z0-9-]+)+") // as in Api.php
         val trustedSerializer = MapSerializer(String.serializer(), String.serializer())
     }
 }

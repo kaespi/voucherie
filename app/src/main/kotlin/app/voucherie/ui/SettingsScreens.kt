@@ -50,6 +50,7 @@ import app.voucherie.R
 import app.voucherie.Screen
 import app.voucherie.core.AccountInfo
 import app.voucherie.core.AppState
+import app.voucherie.core.EmailStatus
 import app.voucherie.core.ReminderSettings
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -156,28 +157,45 @@ private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, 
 @Composable
 private fun AccountSection(model: MainViewModel, account: AccountInfo, unsent: Int) {
     var dialog by remember { mutableStateOf<String?>(null) }
+    val repository = model.repository
     Text(str(R.string.signed_in_as, account.username))
     Text(account.serverUrl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (account.signedOut) {
         Hint(str(R.string.signed_out_banner)) { TextButton({ model.open(Screen.Account(AccountMode.SIGN_IN)) }) { Text(str(R.string.sign_in)) } }
     } else {
         OutlinedButton({ dialog = "password" }, Modifier.fillMaxWidth()) { Text(str(R.string.change_password)) }
-        OutlinedButton({ dialog = "recovery" }, Modifier.fillMaxWidth()) { Text(str(R.string.new_recovery_code)) }
+        account.email?.let { email ->
+            email.confirmed?.let { Text(str(R.string.email_confirmed, it)) }
+            email.pending?.let { Text(str(R.string.email_pending, it)) }
+            if (email.pending != null) {
+                OutlinedButton({
+                    model.run(wait = true) {
+                        repository.resendConfirmation()
+                        model.message(R.string.confirmation_sent)
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !model.busy) { Text(str(R.string.send_again)) }
+            }
+            OutlinedButton({ dialog = "email" }, Modifier.fillMaxWidth()) {
+                Text(str(if (email == EmailStatus()) R.string.add_email else R.string.change_email))
+            }
+        }
     }
     OutlinedButton({ dialog = "signOut" }, Modifier.fillMaxWidth()) { Text(str(R.string.sign_out)) }
     if (!account.signedOut) TextButton({ dialog = "delete" }, Modifier.fillMaxWidth()) { Text(str(R.string.delete_account), color = MaterialTheme.colorScheme.error) }
 
-    val repository = model.repository
     val close = { dialog = null }
     when (dialog) {
-        "password" -> ChangePasswordDialog(close) { old, new ->
+        "password" -> ChangePasswordDialog(close, { model.open(Screen.Account(AccountMode.FORGOT)) }) { old, new ->
             model.run(wait = true) {
                 repository.changePassword(old, new)
                 model.message(R.string.password_changed)
             }
         }
-        "recovery" -> TextDialog(str(R.string.new_recovery_code), str(R.string.password), str(R.string.create), close, text = str(R.string.new_recovery_text), password = true) {
-            model.run(wait = true) { model.recoveryCode = repository.changeRecoveryCode(it) }
+        "email" -> EmailDialog(close) { email, password ->
+            model.run(wait = true) {
+                repository.setEmail(email, password)
+                model.message(R.string.confirmation_sent)
+            }
         }
         "signOut" -> ConfirmDialog(
             str(R.string.sign_out), if (unsent > 0) str(R.string.sign_out_unsent, unsent) else str(R.string.sign_out_text), str(R.string.sign_out), close, dangerous = unsent > 0,
@@ -191,7 +209,7 @@ private fun AccountSection(model: MainViewModel, account: AccountInfo, unsent: I
 private const val MIN_PASSWORD = 10
 
 @Composable
-private fun ChangePasswordDialog(onDismiss: () -> Unit, onChange: (old: String, new: String) -> Unit) {
+private fun ChangePasswordDialog(onDismiss: () -> Unit, onForgot: () -> Unit, onChange: (old: String, new: String) -> Unit) {
     var old by remember { mutableStateOf("") }
     var new by remember { mutableStateOf("") }
     AlertDialog(
@@ -202,6 +220,7 @@ private fun ChangePasswordDialog(onDismiss: () -> Unit, onChange: (old: String, 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(str(R.string.change_password_text))
                 PasswordField(old, { old = it }, str(R.string.current_password))
+                TextButton({ onDismiss(); onForgot() }) { Text(str(R.string.forgot_password)) }
                 PasswordField(new, { new = it }, str(R.string.new_password), str(R.string.password_rule, MIN_PASSWORD))
             }
         },
@@ -211,53 +230,97 @@ private fun ChangePasswordDialog(onDismiss: () -> Unit, onChange: (old: String, 
 }
 
 @Composable
+private fun EmailDialog(onDismiss: () -> Unit, onSet: (email: String, password: String) -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(INPUT_DIALOG_WIDTH),
+        title = { Text(str(R.string.email)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(str(R.string.email_text))
+                EmailField(email, { email = it })
+                PasswordField(password, { password = it }, str(R.string.password))
+            }
+        },
+        confirmButton = { Button({ onDismiss(); onSet(email, password) }, enabled = email.isNotBlank() && password.isNotEmpty()) { Text(str(R.string.save)) } },
+        dismissButton = { TextButton(onDismiss) { Text(str(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun EmailField(value: String, onChange: (String) -> Unit, label: String = str(R.string.email), enabled: Boolean = true) = OutlinedTextField(
+    value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, enabled = enabled,
+    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
+)
+
+@Composable
+private fun ServerField(value: String, onChange: (String) -> Unit, enabled: Boolean) = OutlinedTextField(
+    value, onChange, Modifier.fillMaxWidth(), label = { Text(str(R.string.server)) }, placeholder = { Text("example.com/voucherie") }, singleLine = true,
+    enabled = enabled, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+)
+
+@Composable
 fun AccountScreen(model: MainViewModel, mode: AccountMode, state: AppState) {
     val account = state.account // set when signing in again after the session ended
-    var server by rememberSaveable { mutableStateOf(account?.serverUrl.orEmpty()) }
-    var username by rememberSaveable { mutableStateOf(account?.username.orEmpty()) }
+    var server by rememberSaveable { mutableStateOf(account?.serverUrl ?: state.resetRequest?.serverUrl.orEmpty()) }
+    var login by rememberSaveable { mutableStateOf(account?.username ?: state.resetRequest?.email.orEmpty()) }
     var registrationCode by remember { mutableStateOf("") }
-    var recoveryCode by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val registering = mode == AccountMode.REGISTER
-    val newPassword = mode != AccountMode.SIGN_IN
-
-    val title = str(when (mode) {
-        AccountMode.REGISTER -> R.string.create_account
-        AccountMode.SIGN_IN -> R.string.sign_in
-        AccountMode.FORGOT -> R.string.forgot_password
-    })
+    val title = str(if (registering) R.string.create_account else R.string.sign_in)
     Page(title, model::back, busy = model.busy) {
-        Text(str(when (mode) {
-            AccountMode.REGISTER -> R.string.register_text
-            AccountMode.SIGN_IN -> R.string.sign_in_text
-            AccountMode.FORGOT -> R.string.forgot_text
-        }))
-        val plain = KeyboardOptions(autoCorrectEnabled = false)
-        OutlinedTextField(
-            server, { server = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.server)) }, placeholder = { Text("example.com/voucherie") }, singleLine = true,
-            enabled = account == null, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-        )
+        Text(str(if (registering) R.string.register_text else R.string.sign_in_text))
+        ServerField(server, { server = it }, enabled = account == null)
         if (registering) OutlinedTextField(
-            registrationCode, { registrationCode = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.registration_code)) }, singleLine = true, keyboardOptions = plain,
-            supportingText = { Text(str(R.string.registration_code_hint)) },
+            registrationCode, { registrationCode = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.registration_code)) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), supportingText = { Text(str(R.string.registration_code_hint)) },
         )
-        OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.username)) }, singleLine = true, enabled = account == null, keyboardOptions = plain)
-        if (mode == AccountMode.FORGOT) OutlinedTextField(
-            recoveryCode, { recoveryCode = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.recovery_code)) }, keyboardOptions = plain,
-        )
-        PasswordField(
-            password, { password = it }, str(if (mode == AccountMode.FORGOT) R.string.new_password else R.string.password),
-            supporting = if (newPassword) str(R.string.password_rule, MIN_PASSWORD) else null,
-        )
-        val complete = server.isNotBlank() && username.isNotBlank() && password.length >= (if (newPassword) MIN_PASSWORD else 1) &&
-            (!registering || registrationCode.isNotBlank()) && (mode != AccountMode.FORGOT || recoveryCode.isNotBlank())
+        EmailField(login, { login = it }, str(if (registering) R.string.email else R.string.login), enabled = account == null)
+        PasswordField(password, { password = it }, str(R.string.password), supporting = if (registering) str(R.string.password_rule, MIN_PASSWORD) else null)
+        if (registering) Text(str(R.string.email_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val complete = server.isNotBlank() && login.isNotBlank() && password.length >= (if (registering) MIN_PASSWORD else 1) &&
+            (!registering || registrationCode.isNotBlank())
         Button({
-            when (mode) {
-                AccountMode.REGISTER -> model.register(server, registrationCode, username, password)
-                AccountMode.SIGN_IN -> model.signIn(server, username, password)
-                AccountMode.FORGOT -> model.resetPassword(server, username, recoveryCode, password)
-            }
+            if (registering) model.register(server, registrationCode, login, password) else model.signIn(server, login, password)
         }, Modifier.fillMaxWidth(), enabled = complete && !model.busy) { Text(title) }
-        if (mode == AccountMode.SIGN_IN) TextButton({ model.open(Screen.Account(AccountMode.FORGOT)) }) { Text(str(R.string.forgot_password)) }
+        if (!registering) TextButton({ model.open(Screen.Account(AccountMode.FORGOT)) }) { Text(str(R.string.forgot_password)) }
+    }
+}
+
+/** First has the link sent, and once it was opened, asks for the new password. */
+@Composable
+fun ForgotPasswordScreen(model: MainViewModel, state: AppState) {
+    val account = state.account
+    val request = state.resetRequest
+    var server by rememberSaveable { mutableStateOf(account?.serverUrl ?: request?.serverUrl.orEmpty()) }
+    var email by rememberSaveable {
+        mutableStateOf(request?.email ?: account?.email?.run { confirmed ?: pending } ?: account?.username?.takeIf { '@' in it }.orEmpty())
+    }
+    var password by remember { mutableStateOf("") }
+    val linkOpened = model.resetToken != null
+    val complete = server.isNotBlank() && email.isNotBlank()
+    Page(str(R.string.forgot_password), model::back, busy = model.busy) {
+        Text(str(if (linkOpened) R.string.reset_text else R.string.forgot_text))
+        ServerField(server, { server = it }, enabled = account == null)
+        EmailField(email, { email = it })
+        if (linkOpened) {
+            PasswordField(password, { password = it }, str(R.string.new_password), str(R.string.password_rule, MIN_PASSWORD))
+            Button({ model.resetPassword(server, email, password) }, Modifier.fillMaxWidth(), enabled = complete && password.length >= MIN_PASSWORD && !model.busy) {
+                Text(str(R.string.set_password))
+            }
+        } else {
+            Button({ model.requestReset(server, email) }, Modifier.fillMaxWidth(), enabled = complete && !model.busy) { Text(str(R.string.send_link)) }
+            if (request != null) {
+                Text(str(R.string.reset_requested, request.email))
+                // Not every browser can open the app.
+                var link by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    link, { link = if (model.openResetLink(it)) "" else it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.paste_link)) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                )
+            }
+        }
     }
 }

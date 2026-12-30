@@ -86,15 +86,6 @@ class CryptoTest {
     }
 
     @Test
-    fun `recovery code survives handwriting`() {
-        val code = RecoveryCode.generate()
-        assertEquals(39, code.length)
-        val sloppy = code.lowercase().replace('-', ' ').replace('0', 'o').replace('1', 'l')
-        assertArrayEquals(PasswordKeys.fromRecoveryCode(code).wrap, PasswordKeys.fromRecoveryCode(sloppy).wrap)
-        assertThrows(InvalidRecoveryCode::class.java) { RecoveryCode.parse(code.dropLast(1)) }
-    }
-
-    @Test
     fun `safety code depends on name and key`() {
         val k = Crypto.publicKeyOf(key)
         assertEquals(35, Crypto.safetyCode("anna", k).length)

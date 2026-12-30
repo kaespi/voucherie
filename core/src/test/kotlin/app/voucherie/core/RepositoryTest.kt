@@ -71,6 +71,9 @@ class RepositoryTest {
     private val phones = mutableListOf<Phone>()
     private val picture = ByteArray(50_000) { (it * 31).toByte() }
     private val password = "correct horse battery"
+    private val resetKey = Crypto.newKey().b64()
+    private var serverMayLog: String? = null
+    private val mails = File(dir, "mails")
 
     @Before
     fun startServer() {
@@ -79,20 +82,24 @@ class RepositoryTest {
         // Set VOUCHERIE_TEST_DSN (plus _USER and _PASSWORD) to run against MySQL/MariaDB. Its tables are dropped first!
         val mysql = System.getenv("VOUCHERIE_TEST_DSN")
         val config = File(dir, "config.php")
+        // Instead of being sent, mails are put into a folder.
+        mails.mkdirs()
+        File(dir, "sendmail").writeText("cat > $dir/mail.\$\$ && mv $dir/mail.\$\$ $mails/\$(date +%s%N)")
         config.writeText(
             """<?php return ['db_dsn' => '${mysql ?: "sqlite:$dir/db.sqlite"}', 'db_user' => '${System.getenv("VOUCHERIE_TEST_USER").orEmpty()}',
                 'db_password' => '${System.getenv("VOUCHERIE_TEST_PASSWORD").orEmpty()}',
+                'url' => '$url', 'mail_from' => 'voucherie@example.com', 'reset_key' => '$resetKey',
                 'registration_code' => 'family-code', 'allow_insecure_http' => true];""",
         )
         if (mysql != null) {
             val reset = File(dir, "reset.php")
             reset.writeText(
                 "<?php \$c = require '$config'; \$p = new PDO(\$c['db_dsn'], \$c['db_user'], \$c['db_password']);" +
-                    "foreach (['documents','images','items','members','vaults','sessions','users','throttle','meta'] as \$t) \$p->exec(\"DROP TABLE IF EXISTS \$t\");",
+                    "foreach (['links','emails','documents','images','items','members','vaults','sessions','users','throttle','meta'] as \$t) \$p->exec(\"DROP TABLE IF EXISTS \$t\");",
             )
             check(ProcessBuilder("php", reset.path).inheritIO().start().waitFor() == 0)
         }
-        server = ProcessBuilder("php", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
+        server = ProcessBuilder("php", "-d", "sendmail_path=sh $dir/sendmail", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
             .apply { environment() += mapOf("VOUCHERIE_CONFIG" to config.path, "PHP_CLI_SERVER_WORKERS" to "4") }
             .redirectErrorStream(true).redirectOutput(File(dir, "server.log")).start()
         repeat(100) {
@@ -108,11 +115,26 @@ class RepositoryTest {
         server.destroy()
         val log = File(dir, "server.log").readText()
         dir.deleteRecursively()
-        assertFalse(log, "voucherie:" in log || "Warning" in log)
+        val problems = log.lines().filter { ("voucherie:" in it || "Warning" in it) && (serverMayLog == null || serverMayLog!! !in it) }
+        assertTrue(log, problems.isEmpty())
     }
 
+    private fun account(phone: Phone) =
+        json.decodeFromString(Account.serializer(), phone.deviceKey.unwrap(phone.store.values.getValue("account").unb64()).decodeToString())
+
     private fun phone() = runBlocking { Phone().also { it.repo.load(); phones += it } }
-    private suspend fun Phone.register(name: String) = repo.register(url, "family-code", name, password)
+    private suspend fun Phone.register(name: String) = repo.register(url, "family-code", "$name@example.com", password)
+
+    /** The secret from the link in the newest mail to [email]. */
+    private fun link(email: String, page: String, count: Int = 1): String {
+        repeat(100) {
+            val found = mails.listFiles()!!.sortedBy { it.name }.map { it.readText() }.filter { "To: $email" in it && "page=$page#" in it }
+            if (found.size >= count) return Regex(Regex.escape("$url/index.php?page=$page#") + "([a-f0-9]{64})").find(found.last())!!.groupValues[1]
+            Thread.sleep(50)
+        }
+        error("No mail: " + mails.listFiles()!!.map { it.readText() })
+    }
+    private fun confirm(token: String) = ApiClient(url).call("confirmEmail") { put("token", JsonPrimitive(token)) }
     private suspend fun Phone.add(title: String, vault: String = state.privateVaultId, image: ByteArray? = null, amount: String? = null) =
         repo.save(null, vault, CouponData(title, amount = amount), image)
 
@@ -159,8 +181,11 @@ class RepositoryTest {
         assertFalse(phone.state.account!!.username in phone.store.values.getValue("account"))
         if (System.getenv("VOUCHERIE_TEST_DSN") == null) {
             val disk = dir.listFiles()!!.filter { it.name.startsWith("db.sqlite") }.joinToString("") { it.readText(Charsets.ISO_8859_1) }
-            assertTrue("anna" in disk) // proves that we are looking at the right file
+            assertTrue("anna@example.com" in disk) // proves that we are looking at the right file
             assertFalse("Secret" in disk || password in disk || picture.b64().take(100) in disk)
+            // The spare key for resetting the password is of no use without config.php.
+            val key = account(phone).accountKey
+            assertFalse(key in disk || key.unb64().toString(Charsets.ISO_8859_1) in disk)
         }
     }
 
@@ -174,7 +199,7 @@ class RepositoryTest {
 
         val second = phone()
         second.repo.save(null, second.state.privateVaultId, CouponData("Typed on second phone"), picture, pdf())
-        second.repo.signIn(url, " Anna ", password)
+        second.repo.signIn(url, " Anna@Example.com ", password)
         second.syncOk()
         assertEquals(setOf("Early", "Typed on second phone"), second.titles)
         server.toHandle().descendants().forEach { it.destroy() }
@@ -191,7 +216,7 @@ class RepositoryTest {
     fun `sharing a coupon with a group`() = runBlocking {
         val (anna, ben, group) = family()
         assertEquals("Family", ben.state.groups.single().name)
-        assertEquals(setOf("anna", "ben"), ben.state.groups.single().members.map { it.username }.toSet())
+        assertEquals(setOf("anna@example.com", "ben@example.com"), ben.state.groups.single().members.map { it.username }.toSet())
         anna.add("Private")
         val id = anna.add("Shared", image = picture, amount = "50.00")
         anna.syncOk()
@@ -210,7 +235,7 @@ class RepositoryTest {
         ben.syncOk()
         anna.syncOk()
         assertEquals("20.00", anna.coupon("Shared").data.amount)
-        assertEquals("ben", anna.coupon("Shared").updatedBy)
+        assertEquals("ben@example.com", anna.coupon("Shared").updatedBy)
 
         // Moving it back takes it away from Ben.
         anna.repo.save(moved, anna.state.privateVaultId, anna.coupon("Shared").data)
@@ -299,20 +324,29 @@ class RepositoryTest {
         val id = anna.add("Old", image = picture)
         anna.syncOk()
         database(
-            "\$p->exec('DROP TABLE documents'); \$p->exec('ALTER TABLE items DROP COLUMN document_id'); \$p->exec(\"UPDATE meta SET v = '1' WHERE k = 'schema'\");",
+            "\$p->exec('DROP TABLE links'); \$p->exec('DROP TABLE emails'); \$p->exec('DROP TABLE documents'); \$p->exec('ALTER TABLE items DROP COLUMN document_id'); \$p->exec(\"UPDATE meta SET v = '1' WHERE k = 'schema'\");",
         )
         // Several first requests at once
         (1..4).map { async(kotlinx.coroutines.Dispatchers.IO) { assertEquals("signed_out", code { ApiClient(url).call("sync") }) } }.awaitAll()
         anna.repo.save(id, vault, anna.coupon("Old").data, newDocument = pdf())
         anna.syncOk()
         val second = phone()
-        second.repo.signIn(url, "anna", password)
+        second.repo.signIn(url, "anna@example.com", password)
         second.syncOk()
         assertArrayEquals(pdf().bytes, second.repo.document(id))
         assertArrayEquals(picture, second.repo.image(id))
 
+        // Accounts from before version 1.3 have no address yet.
+        assertEquals(EmailStatus(), second.state.account!!.email)
+        second.repo.setEmail("mail@example.com", password)
+        assertEquals(EmailStatus(pending = "mail@example.com"), second.state.account!!.email)
+        confirm(link("mail@example.com", "confirm"))
+        second.syncOk()
+        assertEquals(EmailStatus("mail@example.com"), second.state.account!!.email)
+        phone().repo.signIn(url, "Mail@example.com", password)
+
         // What version 1 would send
-        val account = json.decodeFromString(Account.serializer(), anna.deviceKey.unwrap(anna.store.values.getValue("account").unb64()).decodeToString())
+        val account = account(anna)
         assertEquals("update_app", code {
             ApiClient(url, account.token).call("putItem") {
                 put("vaultId", JsonPrimitive(vault)); put("id", JsonPrimitive(id)); put("rev", JsonPrimitive(3)); put("blob", JsonPrimitive("AAAA"))
@@ -387,7 +421,7 @@ class RepositoryTest {
         val own = ben.add("Ben's", image = picture)
         ben.syncOk()
         ben.repo.save(own, group, ben.coupon("Ben's").data, newDocument = pdf()) // offline: not uploaded yet
-        val benId = anna.state.groups.single().members.single { it.username == "ben" }.userId
+        val benId = anna.state.groups.single().members.single { it.username == "ben@example.com" }.userId
         anna.repo.removeMember(group, benId)
         ben.syncOk()
         ben.syncOk()
@@ -407,14 +441,12 @@ class RepositoryTest {
     }
 
     @Test
-    fun `passwords can be changed and reset, which signs out other phones`() = runBlocking {
-        val anna = phone()
-        val lostCode = anna.register("anna")
-        val recovery = anna.repo.changeRecoveryCode(password)
+    fun `passwords can be changed, which signs out other phones`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
         anna.add("Kept")
         anna.syncOk()
         val tablet = phone()
-        tablet.repo.signIn(url, "anna", password)
+        tablet.repo.signIn(url, "anna@example.com", password)
 
         assertEquals("wrong_credentials", code { anna.repo.changePassword("wrong password", "new password 1") })
         anna.repo.changePassword(password, "new password 1")
@@ -422,35 +454,147 @@ class RepositoryTest {
         tablet.add("Offline on tablet")
         assertFalse(tablet.repo.sync())
         assertTrue(tablet.state.account!!.signedOut)
-        assertEquals("wrong_credentials", code { tablet.repo.signIn(url, "anna", password) })
-        tablet.repo.signIn(url, "anna", "new password 1")
+        assertEquals("wrong_credentials", code { tablet.repo.signIn(url, "anna@example.com", password) })
+        tablet.repo.signIn(url, "anna@example.com", "new password 1")
         tablet.syncOk()
         assertEquals(setOf("Kept", "Offline on tablet"), tablet.titles)
 
-        val new = phone()
-        assertEquals("wrong_credentials", code { new.repo.resetPassword(url, "anna", RecoveryCode.generate(), "new password 2") })
-        assertEquals("wrong_credentials", code { new.repo.resetPassword(url, "anna", lostCode, "new password 2") })
-        new.repo.resetPassword(url, "anna", recovery, "new password 2")
-        new.repo.signIn(url, "anna", "new password 2")
-        new.syncOk()
-        assertEquals(tablet.titles, new.titles)
+        assertEquals("wrong_credentials", code { tablet.repo.deleteAccount("nope nope nope") })
+        tablet.repo.deleteAccount("new password 1")
+        assertNull(tablet.state.account)
+        assertTrue(tablet.titles.isEmpty())
+        assertEquals("wrong_credentials", code { phone().repo.signIn(url, "anna@example.com", "new password 1") })
+    }
 
-        assertEquals("wrong_credentials", code { new.repo.deleteAccount("nope nope nope") })
-        new.repo.deleteAccount("new password 2")
-        assertNull(new.state.account)
-        assertTrue(new.titles.isEmpty())
-        assertEquals("wrong_credentials", code { phone().repo.signIn(url, "anna", "new password 2") })
+    @Test
+    fun `a forgotten password is reset by e-mail and nothing is lost`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        assertEquals(EmailStatus(pending = "anna@example.com"), anna.state.account!!.email)
+        val confirmation = link("anna@example.com", "confirm")
+        confirm(confirmation)
+        assertEquals("bad_link", code { confirm(confirmation) })
+        anna.add("Kept", image = picture)
+        anna.syncOk()
+        assertEquals(EmailStatus("anna@example.com"), anna.state.account!!.email)
+        anna.add("Offline")
+
+        val new = phone()
+        new.repo.requestReset(url, "Anna@example.com ")
+        new.restart()
+        assertEquals(ResetRequest(url, "anna@example.com"), new.state.resetRequest)
+        assertFalse("anna" in new.store.values.toString())
+        val token = link("anna@example.com", "reset")
+        assertEquals("bad_link", code { confirm(token) })
+        assertEquals("bad_link", code { new.repo.resetPassword(url, "anna@example.com", "0".repeat(64), "new password 1") })
+        assertEquals("link_of_other_account", code { new.repo.resetPassword(url, "eve@example.com", token, "new password 1") })
+        new.repo.resetPassword(url, "anna@example.com", token, "new password 1")
+        assertNull(new.state.resetRequest)
+        assertEquals("bad_link", code { new.repo.resetPassword(url, "anna@example.com", token, "new password 2") })
+        assertEquals("wrong_credentials", code { new.repo.signIn(url, "anna@example.com", password) })
+        new.repo.signIn(url, "anna@example.com", "new password 1")
+        new.syncOk()
+        assertArrayEquals(picture, new.repo.image(new.coupon("Kept").id))
+
+        // The other phone has to sign in again and keeps what was not uploaded yet.
+        assertFalse(anna.repo.sync())
+        anna.repo.signIn(url, "anna@example.com", "new password 1")
+        anna.syncOk()
+        assertEquals(setOf("Kept", "Offline"), anna.titles)
+
+        // On a phone with another account, the link is refused.
+        val ben = phone().also { it.register("ben") }
+        ben.repo.requestReset(url, "anna@example.com")
+        assertEquals("link_of_other_account", code { ben.repo.resetPassword(url, "anna@example.com", link("anna@example.com", "reset", 2), "new password 3") })
+    }
+
+    @Test
+    fun `resetting works even if the address was never confirmed`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        anna.add("Kept")
+        anna.syncOk()
+        val new = phone()
+        new.repo.requestReset(url, "anna@example.com")
+        new.repo.resetPassword(url, "anna@example.com", link("anna@example.com", "reset"), "new password 1")
+        new.repo.signIn(url, "anna@example.com", "new password 1")
+        assertEquals(setOf("Kept"), new.titles)
+        assertEquals(EmailStatus("anna@example.com"), new.state.account!!.email)
+    }
+
+    @Test
+    fun `the old address counts until the new one is confirmed`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        phone().register("ben")
+        confirm(link("anna@example.com", "confirm"))
+        assertEquals("wrong_credentials", code { anna.repo.setEmail("new@example.com", "wrong password") })
+        assertEquals("email_taken", code { anna.repo.setEmail("ben@example.com", password) })
+        assertThrows(InvalidEmail::class.java) { runBlocking { anna.repo.setEmail("new@example.com\r\nBcc: eve@example.com", password) } }
+        anna.repo.setEmail("typo@example.com", password)
+        val typo = link("typo@example.com", "confirm")
+        anna.repo.requestReset(url, "typo@example.com")
+        anna.repo.requestReset(url, "anna@example.com")
+        val reset = link("anna@example.com", "reset")
+        anna.repo.setEmail("new@example.com", password)
+        anna.repo.resendConfirmation()
+        assertEquals("bad_link", code { confirm(typo) })
+        confirm(link("new@example.com", "confirm", 2))
+        anna.syncOk()
+        assertEquals(EmailStatus("new@example.com"), anna.state.account!!.email)
+        assertEquals("bad_link", code { anna.repo.resetPassword(url, "anna@example.com", reset, "new password 1") })
+        phone().repo.signIn(url, "new@example.com", password)
+        val sent = mails.listFiles()!!.map { it.readText() }
+        assertTrue(sent.none { "To: typo@example.com" in it && "page=reset" in it })
+        assertEquals(1, sent.count { "To: anna@example.com" in it && "was changed" in it })
+    }
+
+    @Test
+    fun `strangers cannot use the reset`() = runBlocking {
+        val anna = phone().also { it.register("anna") }
+        confirm(link("anna@example.com", "confirm"))
+        // Unknown addresses get the same answer, but no mail.
+        assertEquals(ApiClient(url).call("requestReset") { put("email", JsonPrimitive("anna@example.com")) },
+            ApiClient(url).call("requestReset") { put("email", JsonPrimitive("nobody@example.com")) })
+        val token = link("anna@example.com", "reset")
+        assertTrue(mails.listFiles()!!.none { "nobody" in it.readText() })
+        assertFalse(link("anna@example.com", "confirm") == token)
+
+        // A link expires after an hour.
+        database("\$p->exec('UPDATE links SET created_at = created_at - 3601');")
+        assertEquals("bad_link", code { anna.repo.resetPassword(url, "anna@example.com", token, "new password 1") })
+
+        // Someone who can only write to the database can neither forge a link nor redirect the spare key.
+        val forged = "ab".repeat(32)
+        database("\$p->prepare('INSERT INTO links VALUES (?,?,?,?,?)')->execute([hash('sha256', '$forged'), 1, 'reset', 'anna@example.com', time()]);")
+        assertEquals("bad_link", code { anna.repo.resetPassword(url, "anna@example.com", forged, "new password 1") })
+        database("\$p->exec(\"UPDATE emails SET email = 'eve@example.com'\");")
+        val before = mails.listFiles()!!.size
+        ApiClient(url).call("requestReset") { put("email", JsonPrimitive("eve@example.com")) }
+        Thread.sleep(500)
+        assertEquals(before, mails.listFiles()!!.size)
+        serverMayLog = "reset_key in config.php has changed"
+
+        assertEquals(listOf(null, null, null, null, "too_many_attempts"), (1..5).map { code { anna.repo.requestReset(url, "flood@example.com") } })
+    }
+
+    @Test
+    fun `the pages behind the links show no secrets and are not cached`() {
+        for (page in listOf("reset", "confirm")) {
+            val connection = java.net.URL("$url/index.php?page=$page").openConnection() as java.net.HttpURLConnection
+            assertEquals(200, connection.responseCode)
+            assertTrue(connection.getHeaderField("Content-Security-Policy").startsWith("default-src 'none'"))
+            assertEquals("no-store", connection.getHeaderField("Cache-Control"))
+            assertTrue("page" in connection.inputStream.use { it.readBytes().decodeToString() })
+        }
     }
 
     @Test
     fun `strangers are kept out`() = runBlocking {
-        assertEquals("bad_registration_code", code { phone().repo.register(url, "guess", "eve", password) })
+        assertEquals("bad_registration_code", code { phone().repo.register(url, "guess", "eve@example.com", password) })
         val (anna, _, group) = family()
-        assertEquals("username_taken", code { phone().register("anna") })
+        assertEquals("email_taken", code { phone().register("anna") })
         val eve = phone().also { it.register("eve") }
         val coupon = anna.repo.save(null, group, CouponData("Shared"), picture, pdf())
         anna.syncOk()
-        val token = json.decodeFromString(Account.serializer(), eve.deviceKey.unwrap(eve.store.values.getValue("account").unb64()).decodeToString()).token
+        val token = account(eve).token
         val api = ApiClient(url, token)
         val imageId = anna.coupon("Shared").data.imageId!!
         val documentId = anna.coupon("Shared").data.document!!.id
@@ -486,19 +630,19 @@ class RepositoryTest {
         phone().register("anna")
         val api = ApiClient(url)
         val codes = (1..12).map {
-            code { api.call("login") { put("username", kotlinx.serialization.json.JsonPrimitive("anna")); put("authKey", kotlinx.serialization.json.JsonPrimitive(Crypto.newKey().b64())) } }
+            code { api.call("login") { put("username", kotlinx.serialization.json.JsonPrimitive("anna@example.com")); put("authKey", kotlinx.serialization.json.JsonPrimitive(Crypto.newKey().b64())) } }
         }
         assertEquals("wrong_credentials", codes[0])
         assertEquals("too_many_attempts", codes[11])
-        assertEquals("too_many_attempts", code { phone().repo.signIn(url, "anna", password) })
+        assertEquals("too_many_attempts", code { phone().repo.signIn(url, "anna@example.com", password) })
     }
 
     @Test
     fun `a contact with a swapped key is refused`() = runBlocking {
         val anna = phone().also { it.register("anna") }
         phone().register("ben")
-        assertThrows(KeyMismatch::class.java) { runBlocking { anna.repo.findUser(ContactCode("ben", Crypto.newKey())) } }
-        assertFalse(anna.repo.findUser("ben").verified)
+        assertThrows(KeyMismatch::class.java) { runBlocking { anna.repo.findUser(ContactCode("ben@example.com", Crypto.newKey())) } }
+        assertFalse(anna.repo.findUser("ben@example.com").verified)
         assertEquals("no_such_user", code { anna.repo.findUser("nobody") })
         assertNull(ContactCode.parse("https://example.com"))
     }

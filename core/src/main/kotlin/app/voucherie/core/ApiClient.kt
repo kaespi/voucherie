@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -16,11 +17,15 @@ import java.net.URL
 class ApiException(val status: Int, val code: String, val body: JsonObject = JsonObject(emptyMap())) : IOException("$status $code")
 
 class InvalidServerAddress : Exception("Not a valid https address")
+class InvalidEmail : Exception("Not a valid e-mail address")
 
 @Serializable internal data class PreloginAnswer(val salt: String, val kdf: String)
-@Serializable internal data class RegisterAnswer(val userId: Long, val token: String)
-@Serializable internal data class LoginAnswer(val token: String, val userId: Long, val wrappedPrivateKey: String, val accountKeyPw: String)
-@Serializable internal data class RecoverAnswer(val accountKeyRec: String)
+@Serializable internal data class RegisterAnswer(val userId: Long, val token: String, val mailSent: Boolean)
+@Serializable internal data class LoginAnswer(
+    val token: String, val userId: Long, val wrappedPrivateKey: String, val accountKeyPw: String,
+    val username: String? = null, // up to version 1.2, nobody could sign in with anything else
+)
+@Serializable internal data class ResetAnswer(val username: String, val email: String, val accountKey: String, val wrappedPrivateKey: String)
 @Serializable internal data class FileAnswer(val data: String)
 @Serializable internal data class UserAnswer(val userId: Long, val username: String, val publicKey: String)
 
@@ -50,7 +55,12 @@ internal data class RemoteVault(
 internal data class RemoteInvite(val vaultId: String, val sealedKey: String, val nameBlob: String, val fromUsername: String, val fromPublicKey: String)
 
 @Serializable
-internal data class SyncAnswer(val vaults: List<RemoteVault>, val items: List<RemoteItem>, val invites: List<RemoteInvite>)
+internal data class SyncAnswer(
+    val vaults: List<RemoteVault>,
+    val items: List<RemoteItem>,
+    val invites: List<RemoteInvite>,
+    val email: EmailStatus? = null,
+)
 
 /** Minimal JSON-over-HTTPS client for the Voucherie server. */
 internal class ApiClient(private val baseUrl: String, private val token: String? = null) {
@@ -86,12 +96,17 @@ internal class ApiClient(private val baseUrl: String, private val token: String?
     fun <T> call(action: String, answer: DeserializationStrategy<T>, body: JsonObjectBuilder.() -> Unit = {}): T =
         parse(call(action, body), answer)
 
-    fun checkIsVoucherie() {
+    /** @param minVersion the "api" number that the server has to state */
+    fun checkIsVoucherie(minVersion: Int = 0) {
         val info = call("info")
         if (info["name"]?.jsonPrimitive?.content != "voucherie") throw ApiException(200, "not_voucherie")
+        if ((info["api"]?.jsonPrimitive?.intOrNull ?: 0) < minVersion) throw ApiException(200, "server_outdated")
     }
 
     companion object {
+        /** From this version on, passwords are reset by e-mail. */
+        const val WITH_EMAIL = 3
+
         fun <T> parse(body: JsonObject, type: DeserializationStrategy<T>): T = try {
             json.decodeFromJsonElement(type, body)
         } catch (e: IllegalArgumentException) {

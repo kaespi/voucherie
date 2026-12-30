@@ -28,7 +28,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         // No screenshots, no screen recording, and no readable preview in the list of recent apps.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        if (savedInstanceState == null) openCouponFrom(intent)
+        if (savedInstanceState == null) follow(intent)
         setContent {
             VoucherieTheme {
                 if (model.locked) LockScreen(onUnlock = ::askToUnlock) else App(model)
@@ -38,11 +38,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        openCouponFrom(intent)
+        follow(intent)
     }
 
-    private fun openCouponFrom(intent: Intent) {
+    private fun follow(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return // seen already
         intent.getStringExtra(EXTRA_COUPON)?.let(model::openFromNotification)
+        if (intent.data?.scheme == "voucherie") model.openResetLink(intent.dataString.orEmpty())
     }
 
     override fun onStart() {
