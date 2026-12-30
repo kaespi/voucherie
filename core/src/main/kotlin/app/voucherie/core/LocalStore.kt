@@ -66,6 +66,19 @@ data class Member(val userId: Long, val username: String, val publicKey: String,
 }
 
 /**
+ * How a forgotten password can be reset.
+ *
+ * @property confirmed the address to which the server sends links
+ * @property pending an address that has yet to be confirmed
+ */
+@Serializable
+data class EmailStatus(val confirmed: String? = null, val pending: String? = null)
+
+/** A link to reset the password was requested on this phone. */
+@Serializable
+data class ResetRequest(val serverUrl: String, val email: String)
+
+/**
  * The secrets of this installation. A fresh installation has only an account key and works offline;
  * username, server and token are added when the user registers or signs in.
  */
@@ -79,6 +92,7 @@ internal data class Account(
     val userId: Long = 0,
     val token: String? = null,
     val signedOut: Boolean = false,
+    val email: EmailStatus? = null,
 ) {
     val publicKey: ByteArray get() = Crypto.publicKeyOf(privateKey.unb64())
 }

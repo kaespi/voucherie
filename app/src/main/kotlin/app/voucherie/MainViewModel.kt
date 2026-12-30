@@ -14,7 +14,7 @@ import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
 import app.voucherie.core.Coupon
 import app.voucherie.core.CouponData
-import app.voucherie.core.InvalidRecoveryCode
+import app.voucherie.core.InvalidEmail
 import app.voucherie.core.InvalidServerAddress
 import app.voucherie.core.KeyMismatch
 import app.voucherie.core.ListQuery
@@ -141,8 +141,9 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
     var moving by mutableStateOf<String?>(null)
         private set
 
-    /** Shown once after creating an account or a new recovery code. */
-    var recoveryCode by mutableStateOf<String?>(null)
+    /** The secret from the link for resetting the password. */
+    var resetToken by mutableStateOf<String?>(null)
+        private set
 
     var locked by mutableStateOf(settings.appLock && MainActivity.canLock(app))
     var leftAt: Long? = null
@@ -179,6 +180,14 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
 
     fun openFromNotification(id: String) {
         if (form == null) showOnly(Screen.Detail(id)) // do not throw away something being typed
+    }
+
+    /** @return whether [link] is one for resetting the password; it may also be the address of the page in the browser */
+    fun openResetLink(link: String): Boolean {
+        resetToken = RESET_LINK.find(link.trim())?.groupValues?.get(1) ?: return false
+        val screen = Screen.Account(AccountMode.FORGOT)
+        if (stack.last() != screen) open(screen)
+        return true
     }
 
     // ---- running things ----
@@ -333,33 +342,54 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
 
     // ---- account ----
 
-    fun register(server: String, code: String, username: String, password: String) = run(wait = true) {
-        recoveryCode = repository.register(server, code, username, password)
+    fun register(server: String, code: String, email: String, password: String) = run(wait = true) {
+        val mailSent = repository.register(server, code, email, password)
         showOnly(Screen.Groups)
+        message(if (mailSent) R.string.confirmation_sent else R.string.error_mail_failed)
         repository.sync()
     }
 
-    fun signIn(server: String, username: String, password: String) = run(wait = true) {
-        repository.signIn(server, username, password)
+    fun signIn(server: String, login: String, password: String) = run(wait = true) {
+        repository.signIn(server, login, password)
         showOnly(Screen.CouponList)
         repository.sync()
     }
 
-    fun resetPassword(server: String, username: String, code: String, password: String) = run(wait = true) {
-        repository.resetPassword(server, username, code, password)
-        repository.signIn(server, username, password)
-        showOnly(Screen.CouponList)
-        repository.sync()
+    fun requestReset(server: String, email: String) = run(wait = true) { repository.requestReset(server, email) }
+
+    fun resetPassword(server: String, email: String, password: String) {
+        val token = resetToken ?: return
+        run(wait = true) {
+            try {
+                repository.resetPassword(server, email, token, password)
+            } catch (e: ApiException) {
+                if (e.code == "bad_link") resetToken = null // a new one has to be requested
+                throw e
+            }
+            resetToken = null
+            showOnly(Screen.Account(AccountMode.SIGN_IN)) // in case the connection fails now
+            repository.signIn(server, email, password)
+            showOnly(Screen.CouponList)
+            message(R.string.password_changed)
+            repository.sync()
+        }
     }
 
     companion object {
+        private val RESET_LINK = Regex("[/#]([a-f0-9]{64})$")
+
         @StringRes
         fun errorText(e: Exception): Int = when (e) {
             is ApiException -> when (e.code) {
                 "wrong_credentials" -> R.string.error_wrong_credentials
                 "bad_registration_code" -> R.string.error_registration_code
-                "username_taken" -> R.string.error_username_taken
-                "bad_username" -> R.string.error_bad_username
+                "email_taken" -> R.string.error_email_taken
+                "bad_username" -> R.string.error_no_such_user
+                "bad_email" -> R.string.error_bad_email
+                "mail_not_configured" -> R.string.error_mail_not_configured
+                "mail_failed" -> R.string.error_mail_failed
+                "bad_link" -> R.string.error_bad_link
+                "link_of_other_account" -> R.string.error_link_of_other_account
                 "too_many_attempts" -> R.string.error_too_many_attempts
                 "no_such_user" -> R.string.error_no_such_user
                 "already_member" -> R.string.error_already_member
@@ -369,13 +399,13 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
                 "not_voucherie" -> R.string.error_not_voucherie
                 "not_configured" -> R.string.error_not_configured
                 "https_required" -> R.string.error_https_required
-                "unknown_action" -> R.string.error_server_outdated
+                "unknown_action", "server_outdated" -> R.string.error_server_outdated
                 "vault_full", "too_large" -> R.string.error_too_large
                 else -> R.string.error_server
             }
             is KeyMismatch -> R.string.error_key_mismatch
             is InvalidServerAddress -> R.string.error_server_address
-            is InvalidRecoveryCode -> R.string.error_recovery_code
+            is InvalidEmail -> R.string.error_bad_email
             is DocumentTooLarge -> R.string.error_document_too_large
             is javax.net.ssl.SSLException -> R.string.error_tls
             is IOException -> R.string.error_offline

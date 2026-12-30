@@ -23,12 +23,13 @@ These documents are to be updated in the same commit as the behaviour they descr
 | `core/…/CouponReader.kt` | Interpretation of the text on a photographed coupon |
 | `app/` | Android app (Jetpack Compose, CameraX, WorkManager); one activity, navigation in `MainViewModel.kt` |
 | `server/` | PHP 8.1+ without dependencies; MySQL/MariaDB or SQLite |
+| `.github/workflows/` | `checks.yml` for pull requests; `release.yml`, started by a tag such as `v1.3` (see [README](README.md#releasing)) |
 
 Logic that does not require Android belongs in `core`. Dependency versions are kept in `gradle/libs.versions.toml`.
 
 ## Commands
 
-JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required.
+JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl` are required.
 
 ```bash
 ./gradlew :core:test                 # includes end-to-end tests against the real PHP server
@@ -46,8 +47,12 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 
 - Coupon contents, pictures, documents, folder names and group names must never reach the server, logs or notifications on the
   lock screen in readable form.
-- Encryption is implemented in `Crypto.kt` only. The context strings bound to each ciphertext (for example
+- Encryption is implemented in `Crypto.kt` only, except for the spare account keys on the server (`Reset.php`). The context strings bound to each ciphertext (for example
   `item|vault|id|revision`) must not be changed, as existing data would become unreadable.
+- The spare key allows a password to be reset by e-mail (see [SECURITY.md](docs/SECURITY.md#forgotten-passwords)). It must be
+  handed to the server only when the user registers or sets an address, never at the request of the server. The links
+  must be built from `url` in `config.php`, and must not tell the app which server to use.
+- `username` must not be changed once an account exists, as it is part of the encryption. The e-mail address may change.
 - Decrypted documents are kept in memory only (`Documents.descriptor`) and must not be written to disk. They are passed to
   other apps only after confirmation by the user.
 - Coupons are read on the phone only (`CouponScanner.kt`). Cloud services must not be used for this, and the components of
@@ -55,6 +60,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 - Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
   blocked in the app itself.
 - `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
+- The signing key must be available to the release workflow only, never to pull requests. Actions are pinned to commit IDs.
 - `server/config.php`, `keystore.properties` and `*.jks` must never be committed.
 
 ## Behaviour to be preserved
@@ -68,7 +74,8 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required
 
 ## Pitfalls
 
-- **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices. Status 401
+- **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices.
+  The only pages for browsers are those behind the links in e-mails (`page.php`). Status 401
   must not be returned, as it breaks the Java HTTP client; 403 is used. New error codes are to be mapped in
   `MainViewModel.errorText`.
 - **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous

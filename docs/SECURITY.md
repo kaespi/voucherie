@@ -1,14 +1,17 @@
 # How Voucherie protects your coupons
 
-A voucher code is money. The guiding idea is therefore: **the server never sees a coupon**. Whoever
-breaks into the web space, copies the database or runs the server gets only encrypted data.
+A voucher code is money. Coupons are therefore encrypted on the phone, and **the server never decrypts them**. A copy of the
+database is of no use to anybody. There is one deliberate exception to "only you hold the key": so that a forgotten
+password can be reset by e-mail, the server keeps an encrypted [spare key](#forgotten-passwords).
 
 ## What is protected from whom
 
 | Someone who… | …learns |
 |---|---|
-| copies the database or its backup | user names, who shares a group with whom, number, size and time of changes. No store names, amounts, codes, pictures, documents, folder or group names |
-| controls the server | the same. They can also delete or withhold data, but not read or forge coupons, nor pass off an old version of a coupon as a newer one |
+| copies the database or its backup, but not `config.php` | e-mail addresses, who shares a group with whom, number, size and time of changes. No store names, amounts, codes, pictures, documents, folder or group names |
+| can also change the database | the same. They can delete or withhold data, but not read or forge coupons, pass off an old version of a coupon as a newer one, or make up a link for resetting a password |
+| controls the whole server, or has the database **and** `config.php` | the coupons of everybody who has set an e-mail address, and those of the groups they are in |
+| can read your e-mail | your coupons, by having a password reset. You notice, because your phones are signed out |
 | listens on the network | nothing beyond the server's name; only HTTPS is accepted, by the app and by the server |
 | finds your locked phone | that a coupon expires, if a reminder is on the lock screen, but not which one |
 | gets hold of your unlocked phone | nothing without fingerprint, face or phone PIN, unless you opened the app within the last minute |
@@ -22,17 +25,36 @@ but the group's key is not replaced. If you part on bad terms, create a new grou
 ```
 password ──Argon2id──┬─ login proof ──► server (stores only a hash of it)
                      └─ wrap key ─┐
-recovery code ──HKDF── wrap key ──┴─► account key (random) ─► vault keys ─► coupons, pictures, documents, names
+reset_key (config.php) ── HKDF ───┴─► account key (random) ─► vault keys ─► coupons, pictures, documents, names
                                                           └─► private X25519 key
 ```
 
 - Every user has a random **account key**. The server holds it twice: encrypted with a key
-  derived from the password, and with one derived from the recovery code.
+  derived from the password, and with one derived from `reset_key` on the server (the spare key).
 - A **vault** is a set of coupons with its own random key: one private vault per user, one vault per group.
 - Passwords go through Argon2id (64 MiB, 3 passes). The app refuses weaker parameters, even if
   the server asks for them.
 - All encryption is AES-256-GCM. Each ciphertext is tied to its place (coupon, vault, revision), so encrypted
   values cannot be exchanged for one another.
+
+## Forgotten passwords
+
+Whoever wants to give back coupons without the password needs a key to them. The server therefore receives the account key
+over HTTPS when an account is created or an e-mail address is set, encrypts it, and stores only the result. This is
+limited as follows:
+
+- The spare key is encrypted with `reset_key` from `config.php`, which is not in the database, and is tied to
+  the account and the e-mail address. It cannot be redirected to another mailbox by changing the database.
+- It is handed out only for a link sent to that address. The link contains 256 random bits, is valid for one hour and works
+  once. Only a keyed hash of it is stored.
+- The secret is behind the `#` of the link, so that it does not appear in the web server's log. The page behind the
+  link passes it to Voucherie only. The app then uses the server that the user entered, never one named by a link.
+- Links lead to the address in `config.php`, not to the one of the request, which could be forged.
+- The answer does not tell whether an address has an account. The number of mails is limited.
+- Setting another address requires the password. It counts once confirmed, and the old address is notified.
+  After a reset, a notification is sent as well, and all phones have to sign in again.
+- The app hands over the key only when the user creates an account or sets an address. Accounts from before version 1.3
+  have no spare key until then, and the server cannot get at their private coupons.
 
 ## Inviting someone
 

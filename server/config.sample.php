@@ -15,6 +15,17 @@ return [
     // give it to the people who may join. Set it to '' to close registration once everyone is in.
     'registration_code' => '',
 
+    // For resetting forgotten passwords by e-mail. All three are needed before accounts can be created.
+    // The address of this folder, as entered in the app, for example 'https://example.com/voucherie':
+    'url' => '',
+    // The sender, for example 'voucherie@example.com'. Use an address of your own domain, or the mails may end up in the
+    // spam folder:
+    'mail_from' => '',
+    // A long random text (32 characters or more). It protects the spare keys of all accounts: do not show it to anybody,
+    // do not change it, and keep a copy apart from the backups of the database. Opening the server's address in a
+    // browser suggests one as long as this is empty.
+    'reset_key' => '',
+
     // Only set this to true if a reverse proxy in front of PHP does HTTPS and *always* sets X-Forwarded-Proto.
     'behind_https_proxy' => false,
 

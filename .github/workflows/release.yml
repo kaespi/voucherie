@@ -1,0 +1,82 @@
+# Pushing a tag such as v1.3 publishes a release with the signed app and the server files.
+# The secrets KEYSTORE_BASE64 and KEYSTORE_PROPERTIES are explained in the README.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tag, app version and changelog belong together
+        run: |
+          version="$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but versionName in app/build.gradle.kts is $version."
+            exit 1
+          fi
+          if ! grep -qF "## $version – " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $version."
+            exit 1
+          fi
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/checks.yml
+
+  release:
+    name: Publish
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No cache here: nothing that a pull request may have influenced is to end up in a release.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Signing key
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PROPERTIES" ]; then
+            echo "::error::The secrets KEYSTORE_BASE64 and KEYSTORE_PROPERTIES are missing, see the README."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > voucherie.jks
+          printf '%s\n' "$KEYSTORE_PROPERTIES" > keystore.properties
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PROPERTIES: ${{ secrets.KEYSTORE_PROPERTIES }}
+      - run: ./gradlew :app:assembleRelease
+      - name: Remove signing key
+        if: always()
+        run: rm -f voucherie.jks keystore.properties
+      - name: Collect files
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir release
+          cp app/build/outputs/apk/release/app-release.apk "release/voucherie-$version.apk"
+          git archive --format=zip --output="release/voucherie-server-$version.zip" HEAD:server
+          # Android refuses to update an app that was signed with another key.
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "release/voucherie-$version.apk" | tee certificate.txt
+          grep -q "SHA-256 digest: $CERTIFICATE" certificate.txt || { echo "::error::Signed with the wrong key."; exit 1; }
+          # The entry of this version in the changelog, with links that also work outside of it
+          awk -v start="## $version – " 'index($0, "## ") == 1 { on = index($0, start) == 1; next } on' CHANGELOG.md |
+            sed "s#](docs/#]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/#g" > notes.md
+        env:
+          CERTIFICATE: 46d388ee654fb9fed5b90dc5238c6d2430b5a7ced691a897ff74241071d9a449
+      - name: Publish release
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "Voucherie ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -146,32 +146,8 @@ class PasswordKeys private constructor(val auth: ByteArray, val wrap: ByteArray)
             }
             return PasswordKeys(Crypto.hkdf(master, "password-auth"), Crypto.hkdf(master, "password-wrap"))
         }
-
-        /** The recovery code is random and long, so it needs no slow hashing. */
-        fun fromRecoveryCode(code: String): PasswordKeys {
-            val secret = RecoveryCode.parse(code)
-            return PasswordKeys(Crypto.hkdf(secret, "recovery-auth"), Crypto.hkdf(secret, "recovery-wrap"))
-        }
     }
 }
-
-/** 160 random bits written as 32 easily readable characters (no I, L, O, U). */
-object RecoveryCode {
-    private const val ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-    private const val LENGTH = 32
-
-    fun generate(): String = Crypto.randomBytes(LENGTH)
-        .map { ALPHABET[it.toInt() and 31] }.joinToString("").chunked(4).joinToString("-")
-
-    fun parse(code: String): ByteArray {
-        val clean = code.uppercase().filterNot { it == '-' || it.isWhitespace() }
-            .replace('O', '0').replace('I', '1').replace('L', '1')
-        if (clean.length != LENGTH || clean.any { it !in ALPHABET }) throw InvalidRecoveryCode()
-        return clean.toByteArray()
-    }
-}
-
-class InvalidRecoveryCode : Exception("Not a valid recovery code")
 
 fun ByteArray.b64(): String = Base64.getEncoder().encodeToString(this)
 fun String.unb64(): ByteArray = try {

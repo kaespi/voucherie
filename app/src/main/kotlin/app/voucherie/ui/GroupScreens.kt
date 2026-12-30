@@ -190,7 +190,7 @@ fun InviteScreen(model: MainViewModel, groupId: String) {
                 Text(str(R.string.scan_contact), Modifier.padding(start = 8.dp))
             }
             Text(str(R.string.invite_by_name), Modifier.padding(top = 16.dp))
-            OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.username)) }, singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text(str(R.string.login)) }, singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
             OutlinedButton({ model.run(wait = true) { contact = model.repository.findUser(username) } }, enabled = username.isNotBlank() && !model.busy) { Text(str(R.string.find)) }
         } else {
             Text(found.username, style = MaterialTheme.typography.headlineSmall)

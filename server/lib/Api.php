@@ -27,16 +27,22 @@ final class Api
     private const MAX_BLOB = 100_000;
     private const MAX_KEY = 500;
 
-    private const PUBLIC_ACTIONS = ['info', 'prelogin', 'register', 'login', 'recover', 'resetPassword'];
-    private const USER_ACTIONS = ['logout', 'changePassword', 'changeRecovery', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
+    private const RESET_SECONDS = 3600;
+    private const CONFIRM_SECONDS = 7 * 86400;
+
+    private const PUBLIC_ACTIONS = ['info', 'prelogin', 'register', 'login', 'recover', 'resetPassword', 'confirmEmail',
+        'requestReset', 'openReset', 'finishReset'];
+    private const USER_ACTIONS = ['logout', 'changePassword', 'setEmail', 'resendConfirmation', 'deleteAccount', 'sync', 'putItem', 'deleteItem',
         'getImage', 'putDocument', 'getDocument', 'createGroup', 'renameGroup', 'deleteGroup', 'lookupUser', 'invite', 'acceptInvite', 'removeMember'];
 
     private array $in = [];
     /** @var array the signed-in user's row */
     private array $user = [];
     private string $tokenHash = '';
+    /** To be done after the answer has been sent. */
+    public ?Closure $later = null;
 
-    public function __construct(private Db $db, private array $config, private string $ip)
+    public function __construct(private Db $db, private array $config, private string $ip, private Reset $reset)
     {
     }
 
@@ -57,14 +63,14 @@ final class Api
 
     private function info(): array
     {
-        return ['name' => 'voucherie', 'api' => 2];
+        return ['name' => 'voucherie', 'api' => 3];
     }
 
     /** Key-derivation parameters for a user. Unknown users get a stable fake answer. */
     private function prelogin(): array
     {
         $username = $this->username();
-        $user = $this->db->row('SELECT salt, kdf FROM users WHERE username = ?', [$username]);
+        $user = $this->findUser($username);
         if ($user) {
             return ['salt' => $user['salt'], 'kdf' => $user['kdf']];
         }
@@ -81,29 +87,38 @@ final class Api
         if ($expected === '' || !is_string($given) || !hash_equals($expected, $given)) {
             throw new ApiError(403, 'bad_registration_code');
         }
-        $username = $this->username();
+        if (!isset($this->in['email'])) {
+            throw new ApiError(409, 'update_app'); // up to version 1.2, with a recovery code
+        }
+        $this->requireReset();
+        // The first address also becomes the user name, which stays the same for good: it is part of the encryption.
+        $username = $email = $this->email();
         $f = $this->credentialFields();
-        $recovery = $this->b64('recoveryAuthKey', 64);
-        $accountKeyRec = $this->b64('accountKeyRec', self::MAX_KEY);
+        $accountKey = $this->accountKey();
         $publicKey = $this->b64('publicKey', 64);
         $privateKey = $this->b64('wrappedPrivateKey', self::MAX_KEY);
         $vaultId = $this->id('vaultId');
         $vaultKey = $this->b64('wrappedVaultKey', self::MAX_KEY);
         try {
-            return $this->db->tx(function () use ($username, $f, $recovery, $accountKeyRec, $publicKey, $privateKey, $vaultId, $vaultKey) {
+            $answer = $this->db->tx(function () use ($username, $email, $f, $accountKey, $publicKey, $privateKey, $vaultId, $vaultKey) {
+                if ($this->findUser($email)) {
+                    throw new ApiError(409, 'email_taken');
+                }
                 $this->db->run(
-                    'INSERT INTO users (username, salt, kdf, auth_hash, recovery_hash, public_key, wrapped_private_key,
-                        account_key_pw, account_key_rec, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                    [$username, $f['salt'], $f['kdf'], $f['auth_hash'], password_hash($recovery, PASSWORD_DEFAULT),
-                        $publicKey, $privateKey, $f['account_key_pw'], $accountKeyRec, time()]
+                    "INSERT INTO users (username, salt, kdf, auth_hash, recovery_hash, public_key, wrapped_private_key,
+                        account_key_pw, account_key_rec, created_at) VALUES (?,?,?,?,'',?,?,?,'',?)",
+                    [$username, $f['salt'], $f['kdf'], $f['auth_hash'], $publicKey, $privateKey, $f['account_key_pw'], time()]
                 );
                 $userId = (int)$this->db->row('SELECT id FROM users WHERE username = ?', [$username])['id'];
                 $this->insertVault($vaultId, 'private', $userId, null, $vaultKey);
+                $this->db->run('INSERT INTO emails (user_id, new_email, new_spare_key) VALUES (?,?,?)',
+                    [$userId, $email, $this->reset->seal($accountKey, $username, $email)]);
                 return ['userId' => $userId, 'token' => $this->newSession($userId)];
             });
         } catch (PDOException $e) {
-            throw $this->db->isDuplicate($e) ? new ApiError(409, 'username_taken') : $e;
+            throw $this->db->isDuplicate($e) ? new ApiError(409, 'email_taken') : $e;
         }
+        return $answer + ['mailSent' => $this->reset->mailConfirm($email, $this->newLink($answer['userId'], 'confirm', $email))];
     }
 
     private function login(): array
@@ -112,23 +127,25 @@ final class Api
         return [
             'token' => $this->newSession((int)$user['id']),
             'userId' => (int)$user['id'],
+            'username' => $user['username'],
             'publicKey' => $user['public_key'],
             'wrappedPrivateKey' => $user['wrapped_private_key'],
             'accountKeyPw' => $user['account_key_pw'],
         ];
     }
 
-    /** First half of "forgot password": hands out the account key encrypted with the recovery code. */
+    /** For versions up to 1.2 of the app: hands out the account key encrypted with the recovery code. */
     private function recover(): array
     {
         return ['accountKeyRec' => $this->verifySecret('recovery_hash', 'recoveryAuthKey')['account_key_rec']];
     }
 
-    /** Second half: sets a new password. All devices have to sign in again. */
+    /** Likewise: sets a new password with the recovery code. All devices have to sign in again. */
     private function resetPassword(): array
     {
         $user = $this->verifySecret('recovery_hash', 'recoveryAuthKey');
-        $this->storePassword((int)$user['id'], '');
+        $f = $this->credentialFields();
+        $this->db->tx(fn() => $this->storePassword((int)$user['id'], $f));
         return [];
     }
 
@@ -136,29 +153,201 @@ final class Api
     {
         $this->in['username'] = $this->user['username'];
         $this->verifySecret('auth_hash', 'oldAuthKey');
-        $this->storePassword((int)$this->user['id'], $this->tokenHash);
+        $f = $this->credentialFields();
+        $this->db->tx(fn() => $this->storePassword((int)$this->user['id'], $f, $this->tokenHash));
         return [];
     }
 
-    /** Replaces a lost recovery code; the old one stops working. */
-    private function changeRecovery(): array
+    private function storePassword(int $userId, array $f, string $keepSession = ''): void
+    {
+        $this->db->run('UPDATE users SET salt = ?, kdf = ?, auth_hash = ?, account_key_pw = ? WHERE id = ?',
+            [$f['salt'], $f['kdf'], $f['auth_hash'], $f['account_key_pw'], $userId]);
+        $this->db->run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [$userId, $keepSession]);
+        $this->db->run("DELETE FROM links WHERE user_id = ? AND kind = 'reset'", [$userId]);
+    }
+
+    // ---- e-mail address and forgotten passwords --------------------------------------------
+
+    /** The new address replaces the old one only once it has been confirmed, so that a typing error locks nobody out. */
+    private function setEmail(): array
     {
         $this->in['username'] = $this->user['username'];
         $this->verifySecret('auth_hash', 'authKey');
-        $this->db->run('UPDATE users SET recovery_hash = ?, account_key_rec = ? WHERE id = ?', [
-            password_hash($this->b64('recoveryAuthKey', 64), PASSWORD_DEFAULT), $this->b64('accountKeyRec', self::MAX_KEY), $this->user['id'],
-        ]);
+        $this->requireReset();
+        $email = $this->email();
+        $spareKey = $this->reset->seal($this->accountKey(), $this->user['username'], $email);
+        $this->limitMails($email);
+        $this->db->tx(function () use ($email, $spareKey) {
+            $id = $this->user['id'];
+            $this->requireFree($email, (int)$id);
+            if (!$this->db->row('SELECT user_id FROM emails WHERE user_id = ?', [$id])) {
+                $this->db->run('INSERT INTO emails (user_id) VALUES (?)', [$id]);
+            }
+            $this->db->run('UPDATE emails SET new_email = ?, new_spare_key = ? WHERE user_id = ?', [$email, $spareKey, $id]);
+        });
+        return $this->sendConfirmation($email);
+    }
+
+    private function resendConfirmation(): array
+    {
+        $this->requireReset();
+        $email = $this->db->row('SELECT new_email FROM emails WHERE user_id = ?', [$this->user['id']])['new_email']
+            ?? throw new ApiError(404, 'not_found');
+        $this->limitMails($email);
+        return $this->sendConfirmation($email);
+    }
+
+    private function sendConfirmation(string $email): array
+    {
+        return $this->reset->mailConfirm($email, $this->newLink((int)$this->user['id'], 'confirm', $email)) ? [] : throw new ApiError(503, 'mail_failed');
+    }
+
+    private function confirmEmail(): array
+    {
+        $this->throttle(['link:' . $this->ip => 60]);
+        $link = $this->useLink('confirm', fn(array $link) => $this->confirm($link));
+        $this->later = $this->notifyOldAddress($link);
         return [];
     }
 
-    private function storePassword(int $userId, string $keepSession): void
+    /** Within a transaction: makes the waiting address the valid one. */
+    private function confirm(array $link): void
     {
+        $this->requireFree($link['email'], (int)$link['user_id']);
+        $this->db->run('UPDATE emails SET email = new_email, spare_key = new_spare_key WHERE user_id = ?', [$link['user_id']]);
+        $this->db->run('UPDATE emails SET new_email = NULL, new_spare_key = NULL WHERE user_id = ?', [$link['user_id']]);
+        $this->db->run('DELETE FROM links WHERE user_id = ?', [$link['user_id']]);
+    }
+
+    private function notifyOldAddress(array $link): ?Closure
+    {
+        $old = $link['confirmed_email'];
+        return $old === null || $old === $link['email'] ? null : fn() => $this->reset->mailAddressChanged($old);
+    }
+
+    /** Always gives the same answer, so that nobody can find out who has an account. */
+    private function requestReset(): array
+    {
+        $this->requireReset();
+        $email = $this->email();
+        $this->throttle(['link:' . $this->ip => 60]);
+        $this->limitMails($email);
+        // Someone who never confirmed the address can do so with this link just as well.
+        $found = $this->db->row(
+            'SELECT u.id, u.username, e.* FROM emails e JOIN users u ON u.id = e.user_id
+                WHERE e.email = ? OR (e.email IS NULL AND e.new_email = ?) ORDER BY e.email IS NULL, u.username <> ? LIMIT 1',
+            [$email, $email, $email]);
+        $this->later = function () use ($found, $email) {
+            if (!$found) {
+                return;
+            }
+            if ($this->reset->open($found['spare_key'] ?? $found['new_spare_key'], $found['username'], $email) === null) {
+                error_log('voucherie: a password cannot be reset, because reset_key in config.php has changed');
+                return;
+            }
+            $this->reset->mailReset($email, $this->newLink((int)$found['id'], 'reset', $email));
+        };
+        return [];
+    }
+
+    /** Hands out the spare key, with which the app prepares the new password. The link stays valid until then. */
+    private function openReset(): array
+    {
+        $this->throttle(['link:' . $this->ip => 60]);
+        $link = $this->findLink('reset');
+        return ['username' => $link['username'], 'email' => $link['email'], 'wrappedPrivateKey' => $link['wrapped_private_key'],
+            'accountKey' => base64_encode($this->spareKey($link) ?? throw new ApiError(410, 'bad_link'))];
+    }
+
+    private function finishReset(): array
+    {
+        $this->throttle(['link:' . $this->ip => 60]);
         $f = $this->credentialFields();
-        $this->db->tx(function () use ($userId, $keepSession, $f) {
-            $this->db->run('UPDATE users SET salt = ?, kdf = ?, auth_hash = ?, account_key_pw = ? WHERE id = ?',
-                [$f['salt'], $f['kdf'], $f['auth_hash'], $f['account_key_pw'], $userId]);
-            $this->db->run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [$userId, $keepSession]);
+        $link = $this->useLink('reset', function (array $link) use ($f) {
+            if ($link['confirmed_email'] !== $link['email']) {
+                $this->confirm($link);
+            }
+            $this->storePassword((int)$link['user_id'], $f);
         });
+        $this->later = fn() => $this->reset->mailPasswordWasReset($link['email']);
+        return [];
+    }
+
+    private function newLink(int $userId, string $kind, string $email): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $this->db->run('DELETE FROM links WHERE created_at < ?', [time() - self::CONFIRM_SECONDS]);
+        $this->db->run('INSERT INTO links (token_hash, user_id, kind, email, created_at) VALUES (?,?,?,?,?)',
+            [$this->reset->tokenHash($token), $userId, $kind, $email, time()]);
+        return $token;
+    }
+
+    /** The link for $in['token'], provided that its address still belongs to the account. */
+    private function findLink(string $kind): array
+    {
+        $this->requireReset();
+        $token = $this->in['token'] ?? null;
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)) {
+            throw new ApiError(410, 'bad_link');
+        }
+        $link = $this->db->row(
+            'SELECT l.*, u.username, u.wrapped_private_key, e.email AS confirmed_email, e.spare_key, e.new_email, e.new_spare_key
+                FROM links l JOIN users u ON u.id = l.user_id JOIN emails e ON e.user_id = l.user_id
+                WHERE l.token_hash = ? AND l.kind = ? AND l.created_at > ?',
+            [$this->reset->tokenHash($token), $kind, time() - ($kind === 'reset' ? self::RESET_SECONDS : self::CONFIRM_SECONDS)]);
+        $valid = $link && ($kind === 'confirm' || $link['confirmed_email'] === null
+            ? $link['new_email'] === $link['email'] : $link['confirmed_email'] === $link['email']);
+        return $valid ? $link : throw new ApiError(410, 'bad_link');
+    }
+
+    /** Runs $action if the link is valid, and makes sure that it works only once. */
+    private function useLink(string $kind, callable $action): array
+    {
+        return $this->db->tx(function () use ($kind, $action) {
+            $link = $this->findLink($kind);
+            if ($this->db->run('DELETE FROM links WHERE token_hash = ?', [$link['token_hash']])->rowCount() !== 1) {
+                throw new ApiError(410, 'bad_link'); // used by another request at the same moment
+            }
+            $action($link);
+            return $link;
+        });
+    }
+
+    private function spareKey(array $link): ?string
+    {
+        return $this->reset->open($link['confirmed_email'] === $link['email'] ? $link['spare_key'] : $link['new_spare_key'],
+            $link['username'], $link['email']);
+    }
+
+    /** Which address the password can be reset with, and which one waits for confirmation. */
+    private function emailStatus(): ?array
+    {
+        if ($this->reset->problem() !== null) {
+            return null;
+        }
+        $e = $this->db->row('SELECT * FROM emails WHERE user_id = ?', [$this->user['id']]);
+        $usable = fn(string $email, string $key) => $e && $this->reset->open($e[$key], $this->user['username'], $e[$email]) !== null ? $e[$email] : null;
+        return ['confirmed' => $usable('email', 'spare_key'), 'pending' => $usable('new_email', 'new_spare_key')];
+    }
+
+    private function requireReset(): void
+    {
+        if ($this->reset->problem() !== null) {
+            throw new ApiError(503, 'mail_not_configured');
+        }
+    }
+
+    private function requireFree(string $email, int $userId): void
+    {
+        $other = $this->findUser($email);
+        if ($other && (int)$other['id'] !== $userId) {
+            throw new ApiError(409, 'email_taken');
+        }
+    }
+
+    private function limitMails(string $email): void
+    {
+        $this->throttle(['mail:' . $email => 4, 'mailip:' . $this->ip => 20]);
     }
 
     private function logout(): array
@@ -225,7 +414,7 @@ final class Api
             return ['vaults' => $outVaults, 'items' => $items, 'invites' => array_map(fn($i) => [
                 'vaultId' => $i['vault_id'], 'sealedKey' => $i['sealed_key'], 'nameBlob' => $i['name_blob'],
                 'fromUsername' => $i['username'], 'fromPublicKey' => $i['public_key'],
-            ], $invites)];
+            ], $invites), 'email' => $this->emailStatus()];
         });
     }
 
@@ -403,8 +592,7 @@ final class Api
 
     private function lookupUser(): array
     {
-        $u = $this->db->row('SELECT id, username, public_key FROM users WHERE username = ?', [$this->username()])
-            ?? throw new ApiError(404, 'no_such_user');
+        $u = $this->findUser($this->username()) ?? throw new ApiError(404, 'no_such_user');
         return ['userId' => (int)$u['id'], 'username' => $u['username'], 'publicKey' => $u['public_key']];
     }
 
@@ -488,7 +676,7 @@ final class Api
         $secret = $this->b64($field, 64);
         $perPair = 'pair:' . $username . '|' . $this->ip;
         $this->throttle([$perPair => 10, 'ip:' . $this->ip => 60, 'user:' . $username => 100]);
-        $user = $this->db->row('SELECT * FROM users WHERE username = ?', [$username]);
+        $user = $this->findUser($username);
         if (!$user) {
             password_hash($secret, PASSWORD_DEFAULT); // same work as a real check, so timing does not reveal who exists
         }
@@ -569,6 +757,29 @@ final class Api
             'auth_hash' => password_hash($this->b64('authKey', 64), PASSWORD_DEFAULT),
             'account_key_pw' => $this->b64('accountKeyPw', self::MAX_KEY),
         ];
+    }
+
+    /** By user name or confirmed e-mail address. No address can be the user name of somebody else, see requireFree(). */
+    private function findUser(string $name): ?array
+    {
+        return $this->db->row('SELECT * FROM users WHERE username = ? OR id = (SELECT user_id FROM emails WHERE email = ?)
+            ORDER BY username <> ? LIMIT 1', [$name, $name, $name]);
+    }
+
+    private function accountKey(): string
+    {
+        $key = base64_decode($this->b64('accountKey', 64));
+        return strlen($key) === 32 ? $key : throw new ApiError(400, 'bad_accountKey');
+    }
+
+    /** Deliberately strict, as the address becomes part of a mail and may serve as a user name. */
+    private function email(): string
+    {
+        $email = $this->in['email'] ?? null;
+        if (!is_string($email) || strlen($email) > 64 || !preg_match('/^[a-z0-9_+][a-z0-9._+-]*@[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $email)) {
+            throw new ApiError(400, 'bad_email');
+        }
+        return $email;
     }
 
     private function username(): string

@@ -80,6 +80,8 @@ An Android phone app for managing coupons and vouchers shall be provided. Two pr
 | ID | Requirement |
 |---|---|
 | X-1 | Data protection shall be treated with the highest priority, since coupons may represent real money. |
+| X-2 | *Added later:* Accounts shall require only an e-mail address and a password. No recovery code shall be needed. |
+| X-3 | *Added later:* A forgotten password shall be resettable by means of a link sent by e-mail, without loss of coupons, while the data remain reasonably secure. |
 
 The implementation is described in [SECURITY.md](SECURITY.md).
 

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.DropdownMenu
@@ -116,6 +117,11 @@ fun ListScreen(model: MainViewModel, state: AppState) {
                         str(MainViewModel.errorText(state.syncError!!)) + if (waiting > 0) " " + str(R.string.waiting_upload, waiting) else "",
                         icon = { Icon(Icons.Outlined.CloudOff, null) },
                     )
+                }
+                if (state.account?.signedOut == false && state.account?.email?.let { it.confirmed == null } == true) item {
+                    Hint(str(if (state.account?.email?.pending != null) R.string.confirm_email_banner else R.string.add_email_banner), icon = { Icon(Icons.Outlined.MailOutline, null) }) {
+                        TextButton({ model.open(Screen.Settings) }) { Text(str(R.string.view)) }
+                    }
                 }
                 items(coupons, key = { it.id }) { CouponCard(it, state.groupName(it.vaultId)) { model.open(Screen.Detail(it.id)) } }
                 if (coupons.isEmpty()) item { EmptyList(filtered = state.coupons.isNotEmpty()) }

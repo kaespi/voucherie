@@ -5,8 +5,8 @@
  * Every call is a POST with a JSON body to index.php?a=<action>. This deliberately needs no URL
  * rewriting and no PUT/DELETE, so it runs on ordinary shared hosting.
  *
- * The server is a "blind" store: coupon contents, images, folder and group names are encrypted on
- * the phones. Nothing in here can decrypt them.
+ * Coupon contents, images, documents, folder and group names are encrypted on the phones, and the
+ * server never decrypts them. It keeps a spare key per account for resetting passwords, see Reset.php.
  */
 declare(strict_types=1);
 
@@ -16,6 +16,7 @@ ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
 require __DIR__ . '/lib/Db.php';
+require __DIR__ . '/lib/Reset.php';
 require __DIR__ . '/lib/Api.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -24,10 +25,35 @@ header('X-Content-Type-Options: nosniff');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
 header('Referrer-Policy: no-referrer');
 
-function respond(int $status, array $body): never
+function respond(int $status, array $body, ?Closure $later = null): never
 {
     http_response_code($status);
-    echo json_encode($body === [] ? new stdClass() : $body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $text = json_encode($body === [] ? new stdClass() : $body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if ($later === null) {
+        echo $text;
+        exit;
+    }
+    // Close the connection first, so that the time taken by $later is not noticeable.
+    ignore_user_abort(true);
+    if (!ini_get('zlib.output_compression')) {
+        header('Content-Length: ' . strlen($text));
+        header('Connection: close');
+    }
+    echo $text;
+    while (ob_get_level() > 0) {
+        ob_end_flush();
+    }
+    flush();
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
+    }
+    try {
+        $later();
+    } catch (Throwable $e) {
+        error_log('voucherie: ' . get_class($e) . ': ' . $e->getMessage());
+    }
     exit;
 }
 
@@ -49,11 +75,20 @@ try {
         respond(403, ['error' => 'https_required', 'message' => 'This server only answers over HTTPS.']);
     }
 
+    $page = $_GET['page'] ?? null;
+    if ($page === 'reset' || $page === 'confirm') {
+        require __DIR__ . '/lib/page.php';
+        showPage($page);
+    }
+
     // Before anything else, so that opening the address in a browser also tells whether the database works.
     $db = Db::connect($config);
 
+    $reset = new Reset($config);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
-        respond(405, ['error' => 'post_only', 'message' => 'The Voucherie server is running. Enter its address in the app.']);
+        $problem = $reset->problem();
+        respond(405, ['error' => 'post_only', 'message' => 'The Voucherie server is running. ' . ($problem === null
+            ? 'Enter its address in the app.' : "New accounts are not possible yet, because passwords could not be reset. $problem")]);
     }
 
     $raw = (string)file_get_contents('php://input', false, null, 0, 7_200_001);
@@ -65,8 +100,9 @@ try {
         throw new ApiError(400, 'bad_json');
     }
 
-    $api = new Api($db, $config, $_SERVER['REMOTE_ADDR'] ?? '');
-    respond(200, $api->handle((string)($_GET['a'] ?? ''), $input, $_SERVER['HTTP_X_AUTH_TOKEN'] ?? ''));
+    $api = new Api($db, $config, $_SERVER['REMOTE_ADDR'] ?? '', $reset);
+    $answer = $api->handle((string)($_GET['a'] ?? ''), $input, $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '');
+    respond(200, $answer, $api->later);
 } catch (ApiError $e) {
     respond($e->status, ['error' => $e->getMessage()] + $e->extra);
 } catch (Throwable $e) {

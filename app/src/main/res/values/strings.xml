@@ -181,12 +181,27 @@
     <string name="signed_in_as">Signed in as %1$s</string>
     <string name="register_text">Coupons already on this phone are added to the new account.</string>
     <string name="sign_in_text">Coupons already on this phone are added to your account.</string>
-    <string name="forgot_text">Set a new password with the recovery code you wrote down when creating the account.</string>
+    <string name="forgot_text">We send you a link by e-mail. Open it on this phone, and you can choose a new password.</string>
     <string name="forgot_password">Forgot password</string>
+    <string name="send_link">Send link</string>
+    <string name="reset_requested">If there is an account for %1$s, you will receive a link shortly. It is valid for one hour. If nothing arrives, look in the spam folder.</string>
+    <string name="paste_link">Link does not open the app? Paste it here</string>
+    <string name="reset_text">Choose a new password. Your phones have to sign in again with it.</string>
+    <string name="set_password">Set password</string>
     <string name="server">Server address</string>
     <string name="registration_code">Registration code</string>
     <string name="registration_code_hint">Set by the person who runs the server</string>
-    <string name="username">User name</string>
+    <string name="email">E-mail address</string>
+    <string name="login">E-mail address or user name</string>
+    <string name="email_text">If you forget your password, a link sent to this address lets you set a new one. For that, the server keeps a spare key to your coupons. Someone who takes over your mailbox or the server could therefore get at them.</string>
+    <string name="email_confirmed">Links to reset your password go to %1$s.</string>
+    <string name="email_pending">%1$s is not confirmed yet. Please open the link in the e-mail you received.</string>
+    <string name="add_email">Add e-mail address</string>
+    <string name="change_email">Change e-mail address</string>
+    <string name="send_again">Send e-mail again</string>
+    <string name="confirmation_sent">Please open the link in the e-mail we sent you</string>
+    <string name="confirm_email_banner">Please confirm your e-mail address, so that you can reset a forgotten password.</string>
+    <string name="add_email_banner">Add your e-mail address, so that you can reset a forgotten password.</string>
     <string name="password">Password</string>
     <string name="current_password">Current password</string>
     <string name="new_password">New password</string>
@@ -196,12 +211,6 @@
     <string name="change_password">Change password</string>
     <string name="change_password_text">All other phones signed in to this account will be signed out.</string>
     <string name="password_changed">Password changed</string>
-    <string name="recovery_code">Recovery code</string>
-    <string name="recovery_title">Write down your recovery code</string>
-    <string name="recovery_text">If you forget your password, this code is the only way to get your coupons back. Nobody else can help, not even the person who runs the server. Keep it on paper or in a password manager.</string>
-    <string name="recovery_done">I wrote it down</string>
-    <string name="new_recovery_code">New recovery code</string>
-    <string name="new_recovery_text">The old recovery code stops working.</string>
     <string name="delete_account">Delete account</string>
     <string name="delete_account_text">Deletes your account and your private coupons from the server and this phone, forever. Coupons you added to other people’s groups stay there.</string>
 
@@ -223,7 +232,7 @@
     <string name="invite_text">The safest way: open “Groups” on the other phone and scan the code shown there.</string>
     <string name="scan_contact">Scan their code</string>
     <string name="scan_contact_hint">Scan the code under “Groups” on the other phone</string>
-    <string name="invite_by_name">Not in the same place? Enter their user name.</string>
+    <string name="invite_by_name">Not in the same place? Enter their e-mail address or user name.</string>
     <string name="contact_verified">Confirmed: this is the person whose code you scanned.</string>
     <string name="compare_code">Call %1$s and compare this safety code with the one under “Groups” on their phone. If it differs, someone may be trying to read your coupons.</string>
     <string name="codes_match">Codes match, invite</string>
@@ -237,12 +246,16 @@
     <string name="safety_code">Safety code</string>
 
     <!-- Errors -->
-    <string name="error_wrong_credentials">User name, password or recovery code is wrong.</string>
+    <string name="error_wrong_credentials">The e-mail address or the password is wrong.</string>
     <string name="error_registration_code">The registration code is wrong, or registration is closed.</string>
-    <string name="error_username_taken">This user name is already taken.</string>
-    <string name="error_bad_username">User names have 3 to 64 letters (a–z), digits or . _ @ + -</string>
+    <string name="error_email_taken">Another account already uses this e-mail address.</string>
+    <string name="error_bad_email">Please check the e-mail address.</string>
+    <string name="error_mail_not_configured">The server cannot send e-mail yet. The person who runs it has to set this up first.</string>
+    <string name="error_mail_failed">The server could not send the e-mail. You can try again in the settings.</string>
+    <string name="error_bad_link">This link has expired or was already used. Please request a new one.</string>
+    <string name="error_link_of_other_account">This link belongs to another account.</string>
     <string name="error_too_many_attempts">Too many attempts. Please wait 15 minutes.</string>
-    <string name="error_no_such_user">There is no user with this name.</string>
+    <string name="error_no_such_user">There is no user with this name or address.</string>
     <string name="error_already_member">Already a member of this group.</string>
     <string name="error_group_not_empty">There are still coupons in this group. Move or delete them first.</string>
     <string name="error_owns_groups">Please delete your own groups first.</string>
@@ -254,7 +267,6 @@
     <string name="error_server">The server has a problem. Your changes are safe on this phone.</string>
     <string name="error_key_mismatch">Security warning: this person’s key is not the one expected. Do not continue, and ask the person running the server.</string>
     <string name="error_server_address">Please enter a valid https address.</string>
-    <string name="error_recovery_code">A recovery code has 32 letters and digits. Please check it.</string>
     <string name="error_tls">No secure connection to the server. Check its address and certificate.</string>
     <string name="error_offline">No connection to the server.</string>
     <string name="error_crypto">The answer of the server failed a security check.</string>
@@ -263,7 +275,7 @@
     <string name="error_no_app">No app on this phone can open this file.</string>
     <string name="error_document">This file cannot be read.</string>
     <string name="error_document_too_large">This file is too large. Documents can have up to 5 MB.</string>
-    <string name="error_server_outdated">The server needs an update before documents can be uploaded. Your changes are safe on this phone.</string>
+    <string name="error_server_outdated">This does not work until the server has been updated. Your changes are safe on this phone.</string>
     <string name="error_picture">This picture cannot be opened.</string>
     <string name="error_unknown">Something went wrong.</string>
 </resources>

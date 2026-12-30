@@ -5,7 +5,7 @@ defined('VOUCHERIE') or exit;
 /** Thin PDO wrapper that hides the few differences between MySQL/MariaDB and SQLite. */
 final class Db
 {
-    private const SCHEMA_VERSION = '2';
+    private const SCHEMA_VERSION = '3';
 
     private function __construct(private PDO $pdo, private bool $sqlite)
     {
@@ -90,8 +90,19 @@ final class Db
         $end = $this->sqlite ? ')' : ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
         $documents = "documents (vault_id $id NOT NULL, item_id $id NOT NULL, document_id $id NOT NULL, data $blob NOT NULL,
                 PRIMARY KEY (vault_id, item_id, document_id), FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE";
-        if ($version === '1') {
-            $this->addDocuments("CREATE TABLE IF NOT EXISTS $documents$end", "ALTER TABLE items ADD COLUMN document_id $id");
+        // The confirmed address and the one waiting for confirmation, each with a spare account key (see Reset.php).
+        $emails = "emails (user_id $int PRIMARY KEY, email $id UNIQUE, spare_key $str, new_email $id, new_spare_key $str,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE";
+        $links = "links (token_hash $id PRIMARY KEY, user_id $int NOT NULL, kind $id NOT NULL, email $id NOT NULL,
+                created_at $int NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE";
+        if ($version !== null) {
+            // Several first requests may arrive at once, so every step can be repeated.
+            if ($version === '1') {
+                $this->addDocuments("CREATE TABLE IF NOT EXISTS $documents$end", "ALTER TABLE items ADD COLUMN document_id $id");
+            }
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS $emails$end");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS $links$end");
+            $this->run('UPDATE meta SET v = ? WHERE k = ?', [self::SCHEMA_VERSION, 'schema']);
             return;
         }
         $tables = [
@@ -113,6 +124,8 @@ final class Db
             "images (item_id $id PRIMARY KEY, image_id $id NOT NULL, data $blob NOT NULL,
                 FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE",
             $documents,
+            $emails,
+            $links,
             "throttle (k $id PRIMARY KEY, attempts $int NOT NULL, since $int NOT NULL",
             "meta (k $id PRIMARY KEY, v $str NOT NULL",
         ];
@@ -129,7 +142,7 @@ final class Db
         }
     }
 
-    /** Schema 1 to 2. Several first requests may arrive at once, so every step can be repeated. */
+    /** Schema 1 to 2. */
     private function addDocuments(string $createTable, string $addColumn): void
     {
         $this->pdo->exec($createTable);
@@ -138,6 +151,5 @@ final class Db
         } catch (PDOException) {
             $this->row('SELECT document_id FROM items LIMIT 1'); // fails unless the column is there already
         }
-        $this->run('UPDATE meta SET v = ? WHERE k = ?', ['2', 'schema']);
     }
 }
