@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.iml
+*.apk
+*.aab
+
+# Secrets: never commit these
+server/config.php
+keystore.properties
+*.jks
+*.keystore

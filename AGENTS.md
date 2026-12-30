@@ -1,0 +1,87 @@
+# AGENTS.md
+
+Voucherie is an Android app for storing and sharing coupons, with a self-hosted PHP server for synchronisation.
+Coupons may represent real money: **security and prevention of data loss take precedence over all other goals.**
+
+## Documentation
+
+| Document | To be consulted |
+|---|---|
+| [docs/requirements.md](docs/requirements.md) | before features are added or changed |
+| [docs/SECURITY.md](docs/SECURITY.md) | before encryption, accounts, groups, storage, notifications or the server are changed |
+| [README.md](README.md) | for server setup, usage and release signing |
+
+These documents are to be updated in the same commit as the behaviour they describe.
+
+## Structure
+
+| Path | Contents |
+|---|---|
+| `core/` | Pure Kotlin without Android dependencies: encryption, synchronisation, search, reminders, codes, image processing |
+| `core/…/Repository.kt` | Central class: coupons, folders, groups, account and synchronisation |
+| `app/` | Android app (Jetpack Compose, CameraX, WorkManager); one activity, navigation in `MainViewModel.kt` |
+| `server/` | PHP 8.1+ without dependencies; MySQL/MariaDB or SQLite |
+
+Logic that does not require Android belongs in `core`. Dependency versions are kept in `gradle/libs.versions.toml`.
+
+## Commands
+
+JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` are required.
+
+```bash
+./gradlew :core:test                 # includes end-to-end tests against the real PHP server
+./gradlew :app:testDebugUnitTest     # UI tests with Robolectric; no device is needed
+./gradlew :app:lintRelease
+./gradlew :app:assembleDebug
+```
+
+- Individual tests are selected with `--tests '*RepositoryTest'`.
+- Screenshots are written by the UI tests if `SCREENSHOT_DIR` is set.
+- After server changes, `RepositoryTest` is also to be run against MySQL/MariaDB (see [README](README.md#tests)).
+  **The Voucherie tables in that database are dropped.**
+
+## Security rules
+
+- Coupon contents, pictures, documents, folder names and group names must never reach the server, logs or notifications on the
+  lock screen in readable form.
+- Encryption is implemented in `Crypto.kt` only. The context strings bound to each ciphertext (for example
+  `item|vault|id|revision`) must not be changed, as existing data would become unreadable.
+- Decrypted documents are kept in memory only (`Documents.descriptor`) and must not be written to disk. They are passed to
+  other apps only after confirmation by the user.
+- Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
+  blocked in the app itself.
+- `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
+- `server/config.php`, `keystore.properties` and `*.jks` must never be committed.
+
+## Behaviour to be preserved
+
+- Edits are saved locally first; all functions except accounts and groups work offline.
+- Each coupon belongs to exactly one vault: the private one or that of a group. It receives a new ID when moved.
+- If an amount is changed on two phones, the lower one is kept. Conflicting edits are marked for review. Deletion prevails
+  over edits.
+- The folder is stored as a name inside the coupon and is therefore shared with the group.
+
+## Pitfalls
+
+- **Server API:** every action is a POST to `index.php?a=<action>`, so that ordinary shared hosting suffices. Status 401
+  must not be returned, as it breaks the Java HTTP client; 403 is used. New error codes are to be mapped in
+  `MainViewModel.errorText`.
+- **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous
+  requests. No migration exists yet in `SqliteStore`.
+- **Format changes:** unknown coupon fields are dropped when a coupon is edited by an older app version. The measures taken
+  for `document` (`update_app` in `Api.php`, `@EncodeDefault` in `Coupon.kt`) serve as an example.
+- **`androidx.fragment`:** the explicit dependency must be retained. The version supplied by `biometric` causes crashes
+  when pictures are chosen or permissions are requested.
+- **App lock:** the current screen is replaced when the app locks. Work that must continue is to be started with
+  `MainViewModel.run`, not in a composable.
+- **Robolectric:** the camera, Android Keystore and system dialogs are not covered. Related changes are to be checked on
+  a device or emulator.
+
+## Conventions
+
+- Kotlin official code style; comments explain reasons rather than mechanics.
+- Texts shown to users are kept in `strings.xml` and written in plain English.
+- Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
+  permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
+  profile, otherwise `<id>+<login>@users.noreply.github.com` is used.
+- Bug fixes are accompanied by a regression test where feasible.

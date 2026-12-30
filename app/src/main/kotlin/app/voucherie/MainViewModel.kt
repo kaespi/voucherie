@@ -1,0 +1,341 @@
+package app.voucherie
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import app.voucherie.core.Amounts
+import app.voucherie.core.ApiException
+import app.voucherie.core.CodeFormat
+import app.voucherie.core.Codes
+import app.voucherie.core.Coupon
+import app.voucherie.core.CouponData
+import app.voucherie.core.InvalidRecoveryCode
+import app.voucherie.core.InvalidServerAddress
+import app.voucherie.core.KeyMismatch
+import app.voucherie.core.ListQuery
+import app.voucherie.core.NewDocument
+import app.voucherie.core.SortBy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.time.LocalDate
+
+enum class AccountMode { REGISTER, SIGN_IN, FORGOT }
+
+sealed interface Screen {
+    data object CouponList : Screen
+    data class Detail(val id: String) : Screen
+    data class Code(val id: String) : Screen
+    data class Document(val id: String) : Screen
+    data object Edit : Screen
+    data object Groups : Screen
+    data class Invite(val groupId: String) : Screen
+    data object Settings : Screen
+    data class Account(val mode: AccountMode) : Screen
+}
+
+/** The coupon being entered or changed. Kept in memory only, so half-typed codes never reach the disk. */
+class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, val privateVaultId: String) {
+    val id = coupon?.id
+    private val original = coupon?.data
+    var title by mutableStateOf(original?.title.orEmpty())
+    var description by mutableStateOf(original?.description.orEmpty())
+    var amount by mutableStateOf(original?.amount.orEmpty())
+    var currency by mutableStateOf(original?.currency ?: defaultCurrency)
+    var expires by mutableStateOf(original?.expiryDate)
+    var code by mutableStateOf(original?.code.orEmpty())
+    var codeFormat by mutableStateOf(CodeFormat.of(original?.codeFormat))
+    var folder by mutableStateOf(original?.folder ?: defaultFolder)
+    var vaultId by mutableStateOf(coupon?.vaultId ?: privateVaultId)
+
+    var keepImage by mutableStateOf(original?.imageId != null)
+    var newImage by mutableStateOf<ByteArray?>(null)
+
+    var document by mutableStateOf(original?.document)
+    var newDocument by mutableStateOf<NewDocument?>(null)
+
+    /** Picture waiting to be cropped and cleaned up. */
+    var rawPicture by mutableStateOf<Bitmap?>(null)
+    var takingPhoto by mutableStateOf(false)
+
+    val amountValid get() = amount.isBlank() || Amounts.parse(amount) != null
+    val codeValid get() = code.isBlank() || codeFormat?.let { Codes.draw(code.trim(), it) != null } ?: true
+    val valid get() = title.isNotBlank() && amountValid && codeValid
+
+    fun toData(): CouponData {
+        val value = Amounts.parse(amount)?.toPlainString()
+        return CouponData(
+            title = title.trim(),
+            description = description.trim(),
+            amount = value,
+            currency = currency.trim().uppercase().takeIf { value != null && it.isNotEmpty() },
+            expires = expires?.toString(),
+            code = code.trim(),
+            codeFormat = codeFormat?.name.takeIf { code.isNotBlank() },
+            imageId = original?.imageId.takeIf { keepImage },
+            folder = folder.trim(),
+            document = document,
+        )
+    }
+
+    private val initial = toData() to vaultId
+    val changed get() = newImage != null || newDocument != null || initial != (toData() to vaultId)
+}
+
+class MainViewModel(private val app: VoucherieApp) : ViewModel() {
+    val settings = app.settings
+    val repository = app.repository
+    val reminders = app.reminders
+    val state = repository.state
+
+    val stack = mutableStateListOf<Screen>(Screen.CouponList)
+    var form by mutableStateOf<EditForm?>(null)
+        private set
+    var query by mutableStateOf(ListQuery(sortBy = settings.sortBy, descending = settings.sortDescending))
+
+    /** Something is running that the user has to wait for. */
+    var busy by mutableStateOf(false)
+        private set
+    var loadFailed by mutableStateOf(false)
+        private set
+
+    /** Coupon that is about to get a new id, so its screen must not close when the old one disappears. */
+    var moving by mutableStateOf<String?>(null)
+        private set
+
+    /** Shown once after creating an account or a new recovery code. */
+    var recoveryCode by mutableStateOf<String?>(null)
+
+    var locked by mutableStateOf(settings.appLock && MainActivity.canLock(app))
+    var leftAt: Long? = null
+
+    private val messageChannel = Channel<Int>(Channel.BUFFERED)
+    val messages = messageChannel.receiveAsFlow()
+
+    // ---- navigation ----
+
+    fun open(screen: Screen) { stack += screen }
+
+    fun back() {
+        when (stack.last()) {
+            Screen.CouponList -> return
+            Screen.Edit -> {
+                val form = form
+                if (form?.rawPicture != null || form?.takingPhoto == true) {
+                    form.rawPicture = null
+                    form.takingPhoto = false
+                    return
+                }
+                this.form = null
+            }
+            else -> Unit
+        }
+        stack.removeAt(stack.lastIndex)
+    }
+
+    private fun showOnly(screen: Screen) {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (screen != Screen.CouponList) stack += screen
+    }
+
+    fun openFromNotification(id: String) {
+        if (form == null) showOnly(Screen.Detail(id)) // do not throw away something being typed
+    }
+
+    // ---- running things ----
+
+    fun message(@StringRes text: Int) { messageChannel.trySend(text) }
+
+    /** Runs [block] to the end even if the screen is closed; problems are shown to the user. */
+    fun run(wait: Boolean = false, onError: ((Exception) -> Unit)? = null, block: suspend () -> Unit) {
+        if (wait) {
+            if (busy) return
+            busy = true
+        }
+        app.scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError?.invoke(e) ?: message(errorText(e))
+            } finally {
+                if (wait) busy = false
+            }
+        }
+    }
+
+    /** Like [run], for changes to coupons: afterwards they are uploaded as soon as possible. */
+    private fun change(block: suspend () -> Unit) = run {
+        block()
+        if (state.value.account != null) SyncWorker.requestNow(app)
+    }
+
+    fun onForeground() {
+        app.scope.launch {
+            try {
+                repository.load()
+                loadFailed = false
+            } catch (_: Exception) {
+                loadFailed = true
+                return@launch
+            }
+            reminders.scheduleNext()
+            reminders.check()
+            repository.sync()
+        }
+    }
+
+    fun refresh() = run { repository.sync() }
+
+    fun resetApp() = run(wait = true) {
+        repository.reset()
+        loadFailed = false
+    }
+
+    // ---- coupons ----
+
+    fun sort(by: SortBy) {
+        // Tapping the current order again turns it around.
+        query = query.copy(sortBy = by, descending = by == query.sortBy && !query.descending)
+        settings.sortBy = by
+        settings.sortDescending = query.descending
+    }
+
+    fun edit(coupon: Coupon?) {
+        form = EditForm(coupon, settings.currency, query.folder.orEmpty(), state.value.privateVaultId)
+        open(Screen.Edit)
+    }
+
+    /** Not tied to the form's screen: after a long search in the gallery, the lock screen takes its place. */
+    fun loadPicture(uri: Uri) {
+        val form = form ?: return
+        run {
+            val picture = withContext(Dispatchers.IO) { Pictures.load(app, uri) }
+            if (picture != null) form.rawPicture = picture else message(R.string.error_picture)
+        }
+    }
+
+    /** If the coupon has no code yet, it is taken from the document. */
+    fun loadDocument(uri: Uri) {
+        val form = form ?: return
+        run(wait = true) {
+            val document = withContext(Dispatchers.IO) { Documents.load(app, uri) } ?: return@run message(R.string.error_document)
+            form.newDocument = document
+            if (form.code.isNotBlank() || form.newImage != null || form.keepImage) return@run
+            val code = withContext(Dispatchers.Default) { Documents.findCode(app, document) } ?: return@run
+            if (form.code.isNotBlank()) return@run // typed in the meantime
+            form.code = code.text
+            form.codeFormat = code.format
+            message(R.string.code_found)
+        }
+    }
+
+    fun saveForm() {
+        val form = form ?: return
+        if (!form.valid) return
+        run(wait = true) {
+            val data = form.toData()
+            val id = repository.save(form.id, form.vaultId, data, form.newImage, form.newDocument)
+            data.currency?.let { settings.currency = it }
+            this.form = null
+            showOnly(Screen.Detail(id))
+            if (state.value.account != null) SyncWorker.requestNow(app)
+        }
+    }
+
+    fun move(coupon: Coupon, vaultId: String) = change {
+        moving = coupon.id
+        try {
+            val id = repository.save(coupon.id, vaultId, coupon.data)
+            val index = stack.indexOf(Screen.Detail(coupon.id))
+            if (index >= 0) stack[index] = Screen.Detail(id)
+        } finally {
+            moving = null
+        }
+    }
+
+    fun setAmount(coupon: Coupon, amount: String) = change { repository.update(coupon.id) { it.copy(amount = amount) } }
+    fun markReviewed(coupon: Coupon) = change { repository.markReviewed(coupon.id) }
+
+    fun delete(coupon: Coupon) {
+        showOnly(Screen.CouponList)
+        change { repository.delete(coupon.id) }
+        message(R.string.deleted)
+    }
+
+    fun createFolder(name: String) = change {
+        repository.createFolder(name)
+        query = query.copy(folder = name.trim())
+    }
+
+    fun renameFolder(name: String, newName: String) = change {
+        repository.renameFolder(name, newName)
+        query = query.copy(folder = newName.trim().ifEmpty { null })
+    }
+
+    // ---- account ----
+
+    fun register(server: String, code: String, username: String, password: String) = run(wait = true) {
+        recoveryCode = repository.register(server, code, username, password)
+        showOnly(Screen.Groups)
+        repository.sync()
+    }
+
+    fun signIn(server: String, username: String, password: String) = run(wait = true) {
+        repository.signIn(server, username, password)
+        showOnly(Screen.CouponList)
+        repository.sync()
+    }
+
+    fun resetPassword(server: String, username: String, code: String, password: String) = run(wait = true) {
+        repository.resetPassword(server, username, code, password)
+        repository.signIn(server, username, password)
+        showOnly(Screen.CouponList)
+        repository.sync()
+    }
+
+    companion object {
+        @StringRes
+        fun errorText(e: Exception): Int = when (e) {
+            is ApiException -> when (e.code) {
+                "wrong_credentials" -> R.string.error_wrong_credentials
+                "bad_registration_code" -> R.string.error_registration_code
+                "username_taken" -> R.string.error_username_taken
+                "bad_username" -> R.string.error_bad_username
+                "too_many_attempts" -> R.string.error_too_many_attempts
+                "no_such_user" -> R.string.error_no_such_user
+                "already_member" -> R.string.error_already_member
+                "group_not_empty" -> R.string.error_group_not_empty
+                "owns_groups" -> R.string.error_owns_groups
+                "signed_out" -> R.string.error_signed_out
+                "not_voucherie" -> R.string.error_not_voucherie
+                "not_configured" -> R.string.error_not_configured
+                "https_required" -> R.string.error_https_required
+                "unknown_action" -> R.string.error_server_outdated
+                "vault_full", "too_large" -> R.string.error_too_large
+                else -> R.string.error_server
+            }
+            is KeyMismatch -> R.string.error_key_mismatch
+            is InvalidServerAddress -> R.string.error_server_address
+            is InvalidRecoveryCode -> R.string.error_recovery_code
+            is DocumentTooLarge -> R.string.error_document_too_large
+            is javax.net.ssl.SSLException -> R.string.error_tls
+            is IOException -> R.string.error_offline
+            is GeneralSecurityException -> R.string.error_crypto
+            else -> R.string.error_unknown
+        }
+    }
+}
+
+fun daysUntil(date: LocalDate): Long = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), date)

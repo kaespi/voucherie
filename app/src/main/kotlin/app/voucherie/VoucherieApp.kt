@@ -1,0 +1,35 @@
+package app.voucherie
+
+import android.app.Application
+import android.content.Context
+import app.voucherie.core.DeviceKey
+import app.voucherie.core.Repository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+open class VoucherieApp : Application() {
+    /** For work that must finish even if the user leaves the screen, such as saving. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val settings by lazy { Settings(this) }
+    val repository by lazy { Repository(SqliteStore(this), createDeviceKey()) }
+    val reminders by lazy { ReminderScheduler(this, repository, settings) }
+
+    protected open fun createDeviceKey(): DeviceKey = KeystoreKey()
+
+    override fun onCreate() {
+        super.onCreate()
+        reminders.createChannel()
+        reminders.scheduleNext()
+        scope.launch {
+            repository.state.filter { it.loaded }.map { it.account?.signedOut == false }.distinctUntilChanged()
+                .collect { signedIn -> SyncWorker.setPeriodic(this@VoucherieApp, signedIn) }
+        }
+    }
+}
+
+val Context.voucherie: VoucherieApp get() = applicationContext as VoucherieApp

@@ -1,0 +1,465 @@
+package app.voucherie
+
+import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
+import app.voucherie.core.CodeFormat
+import app.voucherie.core.Codes
+import app.voucherie.core.CouponData
+import app.voucherie.core.MAX_DOCUMENT_BYTES
+import app.voucherie.ui.Grab
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.time.LocalDate
+
+/** Uses the app like a person would. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = TestApp::class, qualifiers = "w411dp-h891dp-420dpi")
+class AppTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    private val model by lazy { ViewModelProvider(ui.activity)[MainViewModel::class.java] }
+    private val repository get() = ui.activity.voucherie.repository
+    private val today = LocalDate.now()
+
+    private fun waitFor(text: String) = ui.waitUntil(10_000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitUntilDone() = ui.waitUntil(20_000) { ui.waitForIdle(); !model.busy }
+    private fun tap(text: String) = ui.onNodeWithText(text).performClick()
+    private fun tapIcon(label: String) = ui.onNodeWithContentDescription(label).performClick()
+
+    private fun fillDialog(field: String, text: String, confirm: String, before: () -> Unit = {}) {
+        ui.onNodeWithText(field).performTextInput(text)
+        before()
+        ui.onNode(hasText(confirm) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    private fun add(vararg coupons: CouponData) = runBlocking {
+        repository.load()
+        coupons.forEach { repository.save(null, repository.state.value.privateVaultId, it) }
+    }
+
+    private fun samples() = add(
+        CouponData("Bäckerei Hug", "Coffee and croissant for two", "18.50", "CHF", today.plusDays(2).toString(), "7612345678900", "EAN_13", folder = "Food"),
+        CouponData("Orell Books", "Birthday present from Mum", "100.00", "CHF", today.plusDays(13).toString(), "GIFT-2291-AXQ7", "QR_CODE", folder = "Gifts"),
+        CouponData("Kino Rex", "2 tickets, any film", expires = today.plusDays(140).toString(), code = "REX-44-81", folder = "Fun"),
+        CouponData("Garden Centre", "10% off everything", expires = today.minusDays(4).toString()),
+    )
+
+    @Test
+    fun `enter a coupon, find it, redeem part of it, delete it`() {
+        waitFor("No coupons yet")
+        ui.screenshot("01-empty")
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        ui.onNodeWithText("Store or place").performTextInput("Orell Books")
+        ui.onNodeWithText("What is it for?").performTextInput("Birthday present")
+        ui.onNodeWithText("Amount (optional)").performTextInput("abc")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        ui.onNodeWithText("abc").performTextReplacement("100")
+        ui.onNodeWithText("Currency").performTextReplacement("CHF")
+        ui.onNodeWithText("Code or password").performScrollTo().performTextInput("GIFT-2291")
+        ui.onNodeWithText("Folder (optional)").performScrollTo().performTextInput("Gifts")
+        ui.screenshot("02-edit")
+        ui.onNodeWithText("Save").assertIsEnabled().performClick()
+        waitFor("Redeem part of it")
+        ui.onNodeWithText("CHF 100.00").assertIsDisplayed()
+        ui.onNodeWithText("GIFT-2291").assertIsDisplayed()
+
+        tap("Redeem part of it")
+        fillDialog("Amount used", "30,5", "Save") { ui.onNodeWithText("Left: CHF 69.50").assertIsDisplayed() }
+        waitFor("CHF 69.50")
+
+        tapIcon("Back")
+        waitFor("69.50")
+        ui.onNodeWithText("Search coupons").performTextInput("gift-22")
+        ui.onNodeWithText("Orell Books").assertIsDisplayed()
+        tap("Names")
+        waitFor("Nothing found")
+        tapIcon("Clear")
+        tap("Orell Books")
+        ui.onNodeWithText("Redeemed – delete").performScrollTo().performClick()
+        tap("Delete")
+        waitFor("No coupons yet")
+        assertTrue(repository.state.value.coupons.isEmpty())
+    }
+
+    @Test
+    fun `list shows, filters and sorts coupons`() {
+        samples()
+        waitFor("Kino Rex")
+        ui.screenshot("03-list")
+        ui.onNodeWithText("Last day today").assertDoesNotExist()
+        tap("Food")
+        ui.onNodeWithText("Kino Rex").assertDoesNotExist()
+        ui.onNodeWithText("Bäckerei Hug").assertIsDisplayed()
+        tap("All")
+        tapIcon("Sort")
+        ui.screenshot("04-sort")
+        tap("Name")
+        assertEquals("NAME", ui.activity.voucherie.settings.sortBy.name)
+    }
+
+    @Test
+    fun `code is shown at full brightness, afterwards brightness is normal again`() {
+        samples()
+        waitFor("Orell Books")
+        tap("Orell Books")
+        waitFor("Show at checkout")
+        ui.screenshot("05-detail")
+        val window = ui.activity.window
+        assertNotEquals(1f, window.attributes.screenBrightness)
+        tap("Show at checkout")
+        waitFor("Size")
+        ui.screenshot("06-code")
+        assertEquals(1f, window.attributes.screenBrightness)
+        assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+        tapIcon("Back")
+        waitFor("Show at checkout")
+        assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE, window.attributes.screenBrightness)
+        assertTrue("screenshots must be blocked", window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    }
+
+    @Test
+    fun `a photographed bar code is cropped, cleaned and recognised`() {
+        waitFor("No coupons yet")
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Bäckerei Hug")
+        val matrix = Codes.draw("7612345678900", CodeFormat.EAN_13)!!
+        // A receipt on a dark table, with a shadow across it.
+        val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(1200 * 900) { i ->
+            val x = i % 1200
+            val y = i / 1200
+            val paper = x in 150..1050 && y in 150..750
+            val cell = (x - 315) / 6
+            val black = y in 300..600 && x >= 315 && cell < matrix.width && matrix[cell, 0]
+            val gray = ((if (!paper) 70 else if (black) 45 else 200) * (1.0 - 0.45 * x / 1200)).toInt()
+            0xff000000.toInt() or gray * 0x10101
+        }
+        photo.setPixels(pixels, 0, 1200, 0, 0, 1200, 900)
+        ui.runOnUiThread { model.form!!.rawPicture = photo }
+        waitFor("Drag the frame")
+        ui.screenshot("07-crop")
+        tap("Black and white")
+        Thread.sleep(500)
+        ui.screenshot("08-crop-bw")
+        ui.waitUntil(10_000) { runCatching { ui.onNodeWithText("Use picture").assertIsEnabled() }.isSuccess }
+        tap("Use picture")
+        waitFor("Code recognised")
+        ui.onNodeWithText("7612345678900").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("EAN-13").assertExists()
+        ui.screenshot("09-recognised")
+        tap("Save")
+        waitFor("Show at checkout")
+        val id = repository.state.value.coupons.single().id
+        assertTrue(runBlocking { repository.image(id) }!!.size > 1000)
+        tap("Show at checkout")
+        waitFor("Photo")
+        tap("Photo")
+        ui.waitForIdle()
+        ui.screenshot("10-photo")
+    }
+
+    @Test
+    fun `gallery can be opened and the camera permission is requested`() {
+        tapIcon("Add coupon")
+        ui.onNodeWithText("From gallery").performScrollTo().performClick()
+        assertEquals("image/*", shadowOf(ui.activity).nextStartedActivityForResult.intent.type)
+        tap("Take photo")
+        waitFor("needs the camera")
+        assertEquals(listOf(Manifest.permission.CAMERA), shadowOf(ui.activity).lastRequestedPermission.requestedPermissions.toList())
+    }
+
+    @Test
+    fun `a chosen picture is still loaded if the app locks meanwhile`() {
+        // Robolectric cannot open pictures this way, but the message shows as well that loading went on.
+        tapIcon("Add coupon")
+        ui.onNodeWithText("From gallery").performScrollTo().performClick()
+        val request = shadowOf(ui.activity).nextStartedActivityForResult.intent
+        ui.runOnUiThread {
+            shadowOf(ui.activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(Uri.parse("file:///missing.jpg")))
+            model.locked = true
+        }
+        waitFor("Voucherie is locked")
+        ui.runOnUiThread { model.locked = false }
+        waitFor("This picture cannot be opened")
+    }
+
+    private fun attach(name: String, type: String, content: ByteArray) {
+        val button = if (model.form?.run { newDocument ?: document } == null) "Add PDF, picture or other file" else "Replace document"
+        ui.onNodeWithText(button).performScrollTo().performClick()
+        val request = shadowOf(ui.activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
+        files.contents["/$name"] = type to content
+        ui.runOnUiThread { shadowOf(ui.activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(Uri.parse("content://files/$name"))) }
+        waitUntilDone()
+    }
+
+    private val files = object : ContentProvider() {
+        val contents = mutableMapOf<String, Pair<String, ByteArray>>()
+        override fun onCreate() = true
+        override fun getType(uri: Uri) = contents.getValue(uri.path!!).first
+        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
+            MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(uri.lastPathSegment)) }
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            val file = File.createTempFile("content", null).apply { writeBytes(contents.getValue(uri.path!!).second); deleteOnExit() }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        override fun insert(uri: Uri, values: ContentValues?) = null
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    }.also {
+        it.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "files"; exported = true })
+        ShadowContentResolver.registerProviderInternal("files", it)
+    }
+
+    @Test
+    fun `a document is attached, shown, replaced and removed`() {
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Hotel Post")
+        // Its code is recognised, just as in a photo.
+        val matrix = Codes.draw("HOTEL-77", CodeFormat.QR_CODE)!!
+        val picture = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            for (y in 0 until 400) for (x in 0 until 400) if (matrix[x * matrix.width / 400, y * matrix.height / 400]) setPixel(x + 100, y + 100, android.graphics.Color.BLACK)
+        }
+        val png = java.io.ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        attach("voucher.png", "image/png", png)
+        assertEquals("HOTEL-77", model.form!!.code)
+        ui.onNodeWithText("voucher.png").performScrollTo()
+        ui.screenshot("16-document-edit")
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("voucher.png").performScrollTo()
+        ui.screenshot("17-document-detail")
+        ui.onNodeWithText("voucher.png").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("voucher.png").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL, ui.activity.window.attributes.screenBrightness, 0f)
+        ui.onNodeWithContentDescription("voucher.png").performTouchInput { pinch(center, center + Offset(-50f, 0f), center, center + Offset(150f, 0f)) }
+        ui.screenshot("18-document")
+        tapIcon("Back")
+
+        // Something the app cannot show can be opened elsewhere, but only after a warning.
+        tapIcon("Edit")
+        attach("terms.docx", "application/msword", "Dear guest".toByteArray())
+        assertEquals("a recognised code is not replaced", "HOTEL-77", model.form!!.code)
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("terms.docx").performScrollTo().performClick()
+        waitFor("cannot show this file")
+        shadowOf(ui.activity).clearNextStartedActivities()
+        tapIcon("Open in another app")
+        assertEquals(null, shadowOf(ui.activity).nextStartedActivity)
+        tap("Open")
+        val intent = shadowOf(ui.activity).nextStartedActivity
+        assertEquals("application/msword", intent.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+        ui.activity.contentResolver.query(intent.data!!, null, null, null, null)!!.use {
+            it.moveToFirst()
+            assertEquals("terms.docx" to 10, it.getString(0) to it.getInt(1))
+        }
+        tapIcon("Back")
+
+        tapIcon("Edit")
+        attach("huge.pdf", "application/pdf", ByteArray(MAX_DOCUMENT_BYTES + 1))
+        waitFor("This file is too large")
+        ui.onNodeWithContentDescription("Remove document").performScrollTo().performClick()
+        tap("Save")
+        waitFor("Show at checkout")
+        ui.onNodeWithText("terms.docx").assertDoesNotExist()
+        assertEquals(null, repository.state.value.coupons.single().data.document)
+    }
+
+    @Test
+    fun `leaving a half-filled form asks first`() {
+        waitFor("No coupons yet")
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("X")
+        tapIcon("Back")
+        waitFor("Discard changes?")
+        tap("Cancel")
+        ui.onNodeWithText("Store or place").assertIsDisplayed()
+        tapIcon("Back")
+        tap("Discard")
+        waitFor("No coupons yet")
+    }
+
+    @Test
+    fun `nothing is visible while the app is locked`() {
+        samples()
+        waitFor("Kino Rex")
+        ui.activity.voucherie.settings.appLock = true
+        shadowOf(ui.activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        ui.runOnUiThread { model.locked = true }
+        waitFor("Voucherie is locked")
+        ui.onNodeWithText("Kino Rex").assertDoesNotExist()
+        // Coming back after a short while does not ask again, after a longer one it does.
+        ui.runOnUiThread { model.locked = false }
+        for ((minutes, locked) in listOf(0L to false, 5L to true)) {
+            ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(minutes))
+            ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            assertEquals("after $minutes minutes", locked, model.locked)
+        }
+    }
+
+    @Test
+    fun `save button stays clear of navigation bar and keyboard`() {
+        waitFor("No coupons yet")
+        tapIcon("Add coupon")
+        fun bottomOfSave() = ui.onNode(hasText("Save") and hasClickAction()).fetchSemanticsNode().boundsInWindow.bottom
+        fun insets(keyboard: Int) = ui.runOnUiThread {
+            val bars = Insets.of(0, 80, 0, 126)
+            val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard)).setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0).build()
+            ViewCompat.dispatchApplyWindowInsets(ui.activity.window.decorView, insets)
+        }
+        val height = ui.activity.window.decorView.height
+        for (keyboard in listOf(0, 900, 0)) {
+            insets(keyboard)
+            ui.waitForIdle()
+            val limit = height - maxOf(126, keyboard)
+            assertTrue("keyboard $keyboard: ${bottomOfSave()} should be just above $limit", bottomOfSave() in limit - 60f..limit.toFloat())
+            assertTrue(ui.onNodeWithText("Add coupon").fetchSemanticsNode().boundsInWindow.top >= 80)
+        }
+    }
+
+    @Test
+    fun `reminders can be configured`() {
+        waitFor("No coupons yet")
+        tapIcon("More")
+        tap("Settings")
+        ui.screenshot("11-settings")
+        tap("Add reminder")
+        fillDialog("Days before expiration", "30", "Add")
+        ui.onNodeWithText("2 weeks before").performClick()
+        assertEquals(setOf(30, 2), ui.activity.voucherie.settings.reminders.daysBefore)
+    }
+
+    // ---- with a real server ----
+
+    private var server: Process? = null
+    private val dir: File by lazy { Files.createTempDirectory("voucherie-app-test").toFile() }
+
+    private fun startServer(): String {
+        val port = ServerSocket(0).use { it.localPort }
+        val config = File(dir, "config.php")
+        config.writeText("<?php return ['db_dsn' => 'sqlite:$dir/db.sqlite', 'registration_code' => 'family', 'allow_insecure_http' => true];")
+        server = ProcessBuilder("php", "-S", "127.0.0.1:$port", "-t", System.getenv("VOUCHERIE_SERVER_DIR"))
+            .apply { environment()["VOUCHERIE_CONFIG"] = config.path }.redirectErrorStream(true).redirectOutput(File(dir, "log")).start()
+        repeat(100) {
+            if (runCatching { Socket("127.0.0.1", port).close() }.isSuccess) return "http://127.0.0.1:$port"
+            Thread.sleep(50)
+        }
+        error("PHP server did not start")
+    }
+
+    @After
+    fun stopServer() {
+        server?.destroy()
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `create an account and share a coupon with a group`() {
+        val url = startServer()
+        samples()
+        waitFor("Kino Rex")
+        tapIcon("More")
+        tap("Groups")
+        tap("Create account")
+        ui.onNodeWithText("Server address").performTextInput(url)
+        ui.onNodeWithText("Registration code").performTextInput("family")
+        ui.onNodeWithText("User name").performTextInput("Anna")
+        ui.onNodeWithText("Password").performTextInput("too short")
+        ui.screenshot("12-register")
+        ui.onNode(hasText("Create account") and hasClickAction()).assertIsNotEnabled()
+        ui.onNodeWithText("Password").performTextReplacement("correct horse battery")
+        ui.onNode(hasText("Create account") and hasClickAction()).performClick()
+        waitFor("Write down your recovery code")
+        ui.screenshot("13-recovery")
+        tap("I wrote it down")
+        waitUntilDone()
+        tap("New group")
+        fillDialog("Name", "Family", "Create")
+        waitFor("anna (you)")
+        waitUntilDone()
+        ui.screenshot("14-groups")
+        tapIcon("Back")
+        tap("Orell Books")
+        tapIcon("Share with a group")
+        tap("Family")
+        waitFor("Shared with “Family”")
+        ui.screenshot("15-shared")
+        assertTrue(runBlocking { repository.sync() })
+        assertTrue(repository.state.value.coupons.none { it.pending })
+    }
+
+    @Test
+    fun `crop frame can be moved and resized but not turned inside out`() {
+        val r = Rect(100f, 100f, 300f, 200f)
+        assertEquals(Grab(left = true, top = true, right = false, bottom = false), Grab.at(Offset(105f, 95f), r, 20f))
+        assertEquals(Grab(left = false, top = false, right = true, bottom = false), Grab.at(Offset(310f, 150f), r, 20f))
+        assertEquals(Grab(left = true, top = true, right = true, bottom = true), Grab.at(Offset(200f, 150f), r, 20f))
+        assertEquals(Grab.NONE, Grab.at(Offset(500f, 500f), r, 20f))
+        val unit = Rect(0.2f, 0.2f, 0.8f, 0.8f)
+        val left = Grab(left = true, top = false, right = false, bottom = false)
+        assertEquals(0.7f, left.apply(unit, 5f, 0f, 0.1f, 0.1f).left, 0.001f)
+        assertEquals(0f, left.apply(unit, -5f, 0f, 0.1f, 0.1f).left, 0.001f)
+        val moved = Grab(left = true, top = true, right = true, bottom = true).apply(unit, 5f, 0.1f, 0.1f, 0.1f)
+        assertArrayEquals(floatArrayOf(0.4f, 0.3f, 1f, 0.9f), floatArrayOf(moved.left, moved.top, moved.right, moved.bottom), 0.001f)
+    }
+}

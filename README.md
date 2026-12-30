@@ -1,0 +1,100 @@
+# Voucherie
+
+An Android app for coupons and vouchers: photograph the code, get reminded before it expires, show it
+at the checkout at full brightness, and share it with your family. Everything is end-to-end encrypted.
+
+- **Coupons** with store, description, optional amount and expiration date, and a QR code, bar code,
+  photo or text code. Partly used vouchers can be reduced by the amount spent.
+- **Camera** inside the app: crop the picture, adjust brightness and contrast, or turn it into clean black
+  and white. If the code is readable, the app also draws it afresh, which scans better than any photo.
+- **Documents**: attach one PDF, picture or other file of up to 5 MB to each coupon. PDFs and pictures are shown
+  inside the app, and a code in them is recognised.
+- **Checkout view**: white background, full brightness, adjustable size.
+- **Folders, search and sorting** by name, amount or expiration date.
+- **Reminders** two weeks and two days before expiration; days and time can be changed.
+- **Groups** to share coupons. Works offline; changes are exchanged when there is a connection.
+
+The app works without any server. You need one only for sharing, for several phones, or as a backup.
+
+## Setting up the server
+
+You need web space with HTTPS and PHP 8.1 or newer, and a MySQL/MariaDB database (or SQLite).
+
+1. Create an empty database and a database user for it.
+2. Copy `server/config.sample.php` to `server/config.php` and fill in the database and a long
+   `registration_code` of your choice. Strangers cannot create accounts without that code.
+3. Upload the **contents** of `server/` by FTP to a folder on your web space, for example `voucherie`.
+   Include the two `.htaccess` files, which FTP programs may hide.
+4. Open `https://example.com/voucherie/` in a browser. The answer `The Voucherie server is running`
+   means that all is well. The tables are created automatically.
+   If you see `not_configured`, `config.php` is missing. For `server_error`, look at the PHP error log.
+
+MySQL must accept requests of 8 MB for large documents (`max_allowed_packet`). This is usually the case.
+
+**Updating:** upload the new files over the old ones, but keep your `config.php`. The database is upgraded on the
+next request. Update the server first, then the app on all phones: version 1.0 of the app cannot change coupons
+that have a document.
+
+Back up the database regularly, as with any other data. A copy of it does not reveal your coupons.
+
+## Sharing with someone
+
+1. Each person opens *Groups → Create account* and enters the server address, the registration code, a user
+   name and a password. **Write down the recovery code**: without password and recovery code the
+   coupons on the server are lost for good, because nobody else can decrypt them.
+2. One person creates a group and taps *Invite → Scan their code*. The other one shows the code
+   under *Groups*, and then accepts the invitation there.
+3. Assign coupons to the group with the people icon, or while editing.
+
+A coupon is either private or in one group. Everyone in the group can see, change and delete it.
+
+**Lost phone?** Change your password on another phone, which signs out the lost one. If it was your only
+phone, install the app on a new one and use *Forgot password* with your recovery code.
+
+## Building
+
+Requires JDK 17+ and the Android SDK (platform 36).
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+For a release build that you can update later, create a signing key once and keep it safe:
+
+```bash
+keytool -genkeypair -keystore voucherie.jks -alias voucherie -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Describe it in `keystore.properties` next to this file (git ignores both files):
+
+```properties
+storeFile=voucherie.jks
+storePassword=...
+keyAlias=voucherie
+keyPassword=...
+```
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+Android only installs an update if it is signed with the same key as the installed app.
+
+## Tests
+
+```bash
+./gradlew test
+```
+
+The tests in `core` start the real PHP server (`php` with `pdo_sqlite` must be installed) and let several
+simulated phones synchronise through it. Set `VOUCHERIE_TEST_DSN`, `VOUCHERIE_TEST_USER` and
+`VOUCHERIE_TEST_PASSWORD` to use an **empty** MySQL database instead. Its tables are dropped.
+
+## Code
+
+| Folder   | Contents |
+|----------|----------|
+| `core`   | Everything that does not need Android: encryption, synchronisation, search, reminders, reading and drawing codes, picture clean-up |
+| `app`    | The Android app (Jetpack Compose) |
+| `server` | The PHP server |
+| `docs`   | [How the data is protected](docs/SECURITY.md) |
