@@ -1,4 +1,4 @@
-# Pushing a tag such as v1.3 publishes a release with the signed app (also in the format for Google Play) and the server files.
+# Pushing a tag such as v1.3 publishes a release with the signed app and the server files. Installed apps update themselves from it.
 # The secrets KEYSTORE_BASE64 and KEYSTORE_PROPERTIES are explained in the README.
 name: Release
 
@@ -57,7 +57,7 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PROPERTIES: ${{ secrets.KEYSTORE_PROPERTIES }}
-      - run: ./gradlew :app:assembleRelease :app:bundleRelease
+      - run: ./gradlew :app:assembleRelease
       - name: Remove signing key
         if: always()
         run: rm -f voucherie.jks keystore.properties
@@ -65,8 +65,8 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           mkdir release
+          # Installed apps look for exactly this name (Releases.kt).
           cp app/build/outputs/apk/release/app-release.apk "release/voucherie-$version.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "release/voucherie-$version-play-store.aab"
           git archive --format=zip --output="release/voucherie-server-$version.zip" HEAD:server
           # Android refuses to update an app that was signed with another key.
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"

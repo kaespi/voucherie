@@ -96,6 +96,8 @@ The implementation is described in [SECURITY.md](SECURITY.md).
 
 | ID | Requirement |
 |---|---|
-| V-1 | The app shall be publishable for everyone on Google Play. |
-| V-2 | Accounts shall be deletable in the app and, as demanded by Google, in a browser. |
+| V-1 | The app shall be available to everyone through the releases on GitHub. |
+| V-2 | Accounts shall be deletable in the app and, in a browser. |
 | V-3 | Pull requests shall be validated, and releases shall be produced automatically. |
+| V-4 | The app shall update itself when a new version is released. This may be switched off by the user. |
+| V-5 | An update shall not interrupt the use of the app or discard unsaved input. |

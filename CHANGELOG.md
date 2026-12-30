@@ -6,6 +6,9 @@ mentioned where they matter.
 ## 1.4 – 2026-12-30
 
 ### Added
+- **Voucherie updates itself**: new versions are downloaded from GitHub over Wi-Fi and installed while you are not using the app.
+  Allow this once in the settings under *About Voucherie*. Otherwise, and up to Android 11, you are told about new versions and
+  confirm them. It can also be switched off there.
 - **Delete an account without the app**, for example after losing the phone: open `index.php?page=delete` on your server in a
   browser. [Instructions](docs/delete-account.md)
 - The settings contain links to the [privacy policy](docs/privacy.md) and to the instructions for setting up a server.
@@ -14,7 +17,8 @@ mentioned where they matter.
 - Coupons that someone added to other people's groups no longer show that person's name after the account was deleted.
 
 ### Update notes
-- Update the server for the first and the last item. `config.php` stays as it is. The app also works with a server of version 1.3.
+- This version has to be installed by hand one last time, over the old one. Your coupons stay.
+- Update the server for deleting accounts in a browser and for the change above. `config.php` stays as it is. The app also works with a server of version 1.3.
 
 ## 1.3 – 2026-12-30
 

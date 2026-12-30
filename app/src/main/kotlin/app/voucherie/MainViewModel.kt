@@ -124,6 +124,7 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
     val settings = app.settings
     val repository = app.repository
     val reminders = app.reminders
+    val updates = app.updates
     val state = repository.state
 
     val stack = mutableStateListOf<Screen>(Screen.CouponList)
@@ -150,6 +151,16 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
 
     private val messageChannel = Channel<Int>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
+
+    init {
+        updates.inUse = { busy || form != null || !Updates.awayLongEnough(leftAt) }
+        updates.onFailure = { message(R.string.error_update) }
+    }
+
+    override fun onCleared() {
+        updates.inUse = { false }
+        updates.onFailure = {}
+    }
 
     // ---- navigation ----
 
@@ -180,6 +191,10 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
 
     fun openFromNotification(id: String) {
         if (form == null) showOnly(Screen.Detail(id)) // do not throw away something being typed
+    }
+
+    fun showUpdate() {
+        if (form == null) showOnly(Screen.CouponList)
     }
 
     /** @return whether [link] is one for resetting the password; it may also be the address of the page in the browser */
@@ -240,6 +255,16 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
         repository.reset()
         loadFailed = false
     }
+
+    // ---- updates ----
+
+    fun setAutoUpdate(enabled: Boolean) {
+        settings.autoUpdate = enabled
+        updates.schedule()
+    }
+
+    fun checkForUpdate() = run(wait = true) { if (updates.check() == null) message(R.string.up_to_date) }
+    fun installUpdate() = run(wait = true) { updates.installNow() }
 
     // ---- coupons ----
 
@@ -406,6 +431,7 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
             is KeyMismatch -> R.string.error_key_mismatch
             is InvalidServerAddress -> R.string.error_server_address
             is InvalidEmail -> R.string.error_bad_email
+            is UpdateFailed -> R.string.error_update
             is DocumentTooLarge -> R.string.error_document_too_large
             is javax.net.ssl.SSLException -> R.string.error_tls
             is IOException -> R.string.error_offline

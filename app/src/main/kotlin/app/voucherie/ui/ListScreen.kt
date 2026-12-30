@@ -31,9 +31,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MailOutline
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +53,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,12 +97,14 @@ fun ListScreen(model: MainViewModel, state: AppState) {
             ExtendedFloatingActionButton({ Text(str(R.string.add_coupon)) }, { Icon(Icons.Default.Add, str(R.string.add_coupon)) }, { model.edit(null) })
         },
     ) { padding ->
+        val update = model.updates.available.collectAsState().value
         val list: @Composable () -> Unit = {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (update != null) item { UpdateHint(model, update.version) }
                 if (state.invites.isNotEmpty()) item {
                     Hint(str(R.string.invited_banner, state.invites.first().fromUsername, state.invites.first().groupName), icon = { Icon(Icons.Outlined.Group, null) }) {
                         TextButton({ model.open(Screen.Groups) }) { Text(str(R.string.view)) }

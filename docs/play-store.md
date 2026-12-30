@@ -1,5 +1,9 @@
 # Publishing on Google Play
 
+**Not in use at present:** the app is distributed through GitHub and updates itself. Google Play does not allow that. Before
+publishing there, remove `Updates.kt` and its three permissions in `AndroidManifest.xml`, and adapt the
+[privacy policy](privacy.md).
+
 What to enter in the [Play Console](https://play.google.com/console). The pictures are in the folder [store](../store).
 Google changes its forms from time to time; if a question is missing here, [SECURITY.md](SECURITY.md) and
 [privacy.md](privacy.md) should contain the answer.
@@ -11,8 +15,8 @@ Google changes its forms from time to time; if a question is missing here, [SECU
 3. **Signing key:** before uploading anything, choose to use *your own* app signing key (*App integrity → App signing*)
    and follow the instructions for a Java keystore with `voucherie.jks`. If Google creates a new key instead, phones that
    have the app from GitHub cannot be updated. **They would have to uninstall it, and coupons not on a server would be lost.**
-4. Upload `voucherie-…-play-store.aab` from the [release](https://github.com/kaespi/voucherie/releases) as an *internal test*,
-   and try it on your own phone, once as an update of the installed app.
+4. Build the app with `./gradlew :app:bundleRelease`, upload `app/build/outputs/bundle/release/app-release.aab` as an *internal
+   test*, and try it on your own phone, once as an update of the installed app.
 5. Fill in the forms below.
 6. Personal accounts opened after November 2023 need a *closed test* with at least 12 people who take part for 14 days without
    interruption. Then apply for access to production.

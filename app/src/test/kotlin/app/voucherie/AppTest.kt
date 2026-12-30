@@ -3,13 +3,18 @@ package app.voucherie
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkInfo
 import android.net.Uri
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -21,13 +26,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -36,6 +41,7 @@ import androidx.compose.ui.test.pinch
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.voucherie.core.CodeFormat
@@ -45,10 +51,20 @@ import app.voucherie.core.MAX_DOCUMENT_BYTES
 import app.voucherie.core.ScannedCode
 import app.voucherie.core.TextLine
 import app.voucherie.ui.Grab
+import java.io.File
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.time.Duration
+import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -61,11 +77,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
-import java.io.File
-import java.net.ServerSocket
-import java.net.Socket
-import java.nio.file.Files
-import java.time.LocalDate
+import org.robolectric.shadows.ShadowNetworkInfo
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Uses the app like a person would. */
 @RunWith(RobolectricTestRunner::class)
@@ -101,6 +114,109 @@ class AppTest {
         CouponData("Moonlight Cinema", "2 tickets, any film", expires = today.plusDays(140).toString(), code = "MOON-44-81", folder = "Fun"),
         CouponData("Garden Centre", "10% off everything", expires = today.minusDays(4).toString()),
     )
+
+    /** Makes the file that is downloaded look like version 9.0 of this app. */
+    private fun releaseUpdate() {
+        FakeGitHub.version = "9.0"
+        val info = PackageInfo().apply { packageName = ui.activity.packageName; versionName = "9.0"; longVersionCode = 900 }
+        val file = File(ui.activity.cacheDir, "update/voucherie-9.0.apk").path
+        shadowOf(ui.activity.packageManager).setPackageArchiveInfo(file, info)
+        @Suppress("DEPRECATION")
+        val wifi = ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED, ConnectivityManager.TYPE_WIFI, 0, true, NetworkInfo.State.CONNECTED)
+        shadowOf(ui.activity.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(wifi)
+    }
+
+    private fun installInBackground(): Boolean {
+        val updates = model.updates
+        val done = CoroutineScope(Dispatchers.IO).async { updates.installInBackground() }
+        ui.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); done.isCompleted }
+        return runBlocking { done.await() }
+    }
+
+    @Test
+    fun `updates are offered and can be switched off`() {
+        FakeGitHub.version = "1.0"
+        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(false)
+        tapIcon("More"); tap("Settings")
+        ui.onNodeWithText("Check for updates").performScrollTo().performClick()
+        waitUntilDone()
+        waitFor("You have the latest version")
+
+        releaseUpdate()
+        ui.onNodeWithText("Check for updates").performScrollTo().performClick()
+        waitFor("Voucherie 9.0 is available.")
+        ui.onNodeWithText("Android asks you before every update", substring = true).assertExists()
+        ui.onNodeWithText("Install").performScrollTo()
+        ui.screenshot("21-update-settings")
+        tap("Install updates automatically")
+        assertFalse(ui.activity.voucherie.settings.autoUpdate)
+
+        tapIcon("Back")
+        waitFor("Voucherie 9.0 is available.")
+        ui.screenshot("22-update-list")
+        tap("Install")
+        val installer = ui.activity.packageManager.packageInstaller
+        ui.waitUntil(10_000) { ui.waitForIdle(); installer.mySessions.isNotEmpty() }
+        waitUntilDone()
+
+        // If it is no newer version of this app after all, nothing is installed.
+        installer.mySessions.forEach { installer.abandonSession(it.sessionId) }
+        val file = File(ui.activity.cacheDir, "update/voucherie-9.0.apk")
+        shadowOf(ui.activity.packageManager).setPackageArchiveInfo(file.path, PackageInfo().apply { packageName = "com.example.other"; longVersionCode = 900 })
+        tap("Install")
+        waitFor("The update could not be installed")
+        assertFalse(file.exists())
+        assertTrue(installer.mySessions.isEmpty())
+    }
+
+    @Test
+    fun `an update does not close the app while it is in use`() {
+        releaseUpdate()
+        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(true)
+        val installer = ui.activity.packageManager.packageInstaller
+        assertFalse(installInBackground())
+        assertTrue(installer.mySessions.isEmpty())
+
+        // Away for long, but a coupon is being entered
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Store or place").performTextInput("Half typed")
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ShadowSystemClock.advanceBy(Duration.ofHours(2))
+        assertFalse(installInBackground())
+        assertTrue(installer.mySessions.isEmpty())
+
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.runOnUiThread { model.back() }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertFalse("just left", installInBackground())
+        ShadowSystemClock.advanceBy(Duration.ofHours(2))
+        assertTrue(installInBackground())
+        assertEquals(1, installer.mySessions.size)
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `older phones are told once about an update`() {
+        shadowOf(ui.activity.application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        releaseUpdate()
+        val notifications = shadowOf(ui.activity.getSystemService(NotificationManager::class.java))
+        assertTrue(installInBackground())
+        val notification = notifications.allNotifications.single()
+        assertEquals("Voucherie 9.0 is available.", notification.extras.getString("android.title"))
+        ui.activity.getSystemService(NotificationManager::class.java).cancelAll()
+        assertTrue(installInBackground())
+        assertTrue(notifications.allNotifications.isEmpty())
+    }
+
+    @Test
+    fun `without permission to install apps, the user is told about an update`() {
+        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(false)
+        shadowOf(ui.activity.application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        releaseUpdate()
+        assertTrue(installInBackground())
+        assertTrue(ui.activity.packageManager.packageInstaller.mySessions.isEmpty())
+        assertEquals(1, shadowOf(ui.activity.getSystemService(NotificationManager::class.java)).allNotifications.size)
+    }
 
     @Test
     fun `enter a coupon, find it, redeem part of it, delete it`() {

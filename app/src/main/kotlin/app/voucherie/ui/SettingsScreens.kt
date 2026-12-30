@@ -2,6 +2,7 @@ package app.voucherie.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.voucherie.AccountMode
 import app.voucherie.MainActivity
 import app.voucherie.MainViewModel
@@ -86,7 +89,22 @@ private fun AboutSection(model: MainViewModel) {
     } catch (_: ActivityNotFoundException) {
         model.message(R.string.error_no_browser)
     }
+    val update by model.updates.available.collectAsState()
+    var automatic by remember { mutableStateOf(model.settings.autoUpdate) }
+    var allowed by remember { mutableStateOf(model.updates.canInstallSilently) }
     SectionTitle(str(R.string.section_about))
+    Text(str(R.string.version, model.updates.installed))
+    SwitchRow(str(R.string.auto_update), automatic) { automatic = it; model.setAutoUpdate(it) }
+    Text(str(R.string.auto_update_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LifecycleResumeEffect(Unit) { // coming back from the phone's settings
+        allowed = model.updates.canInstallSilently
+        onPauseOrDispose {}
+    }
+    if (automatic && !allowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Hint(str(R.string.allow_updates)) {
+        TextButton({ context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())) }) { Text(str(R.string.allow)) }
+    }
+    update?.let { UpdateHint(model, it.version) }
+        ?: OutlinedButton({ model.checkForUpdate() }, Modifier.fillMaxWidth(), enabled = !model.busy) { Text(str(R.string.check_update)) }
     OutlinedButton({ browse("blob/main/docs/privacy.md") }, Modifier.fillMaxWidth()) { Text(str(R.string.privacy_policy)) }
     OutlinedButton({ browse("blob/main/README.md#setting-up-the-server") }, Modifier.fillMaxWidth()) { Text(str(R.string.own_server)) }
 }
