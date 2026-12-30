@@ -23,6 +23,7 @@ These documents are to be updated in the same commit as the behaviour they descr
 | `core/…/CouponReader.kt` | Interpretation of the text on a photographed coupon |
 | `app/` | Android app (Jetpack Compose, CameraX, WorkManager); one activity, navigation in `MainViewModel.kt` |
 | `server/` | PHP 8.1+ without dependencies; MySQL/MariaDB or SQLite |
+| `.github/workflows/` | `checks.yml` for pull requests; `release.yml`, started by a tag such as `v1.3` (see [README](README.md#releasing)) |
 
 Logic that does not require Android belongs in `core`. Dependency versions are kept in `gradle/libs.versions.toml`.
 
@@ -59,6 +60,7 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 - Only HTTPS is permitted. The exception for `127.0.0.1` in `ApiClient.kt` serves the tests; cleartext traffic is
   blocked in the app itself.
 - `FLAG_SECURE`, the app lock and the exclusion from Android backups must be preserved.
+- The signing key must be available to the release workflow only, never to pull requests. Actions are pinned to commit IDs.
 - `server/config.php`, `keystore.properties` and `*.jks` must never be committed.
 
 ## Behaviour to be preserved

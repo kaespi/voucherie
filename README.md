@@ -100,6 +100,34 @@ The tests in `core` start the real PHP server (`php` with `pdo_sqlite` and `open
 simulated phones synchronise through it. Set `VOUCHERIE_TEST_DSN`, `VOUCHERIE_TEST_USER` and
 `VOUCHERIE_TEST_PASSWORD` to use an **empty** MySQL database instead. Its tables are dropped.
 
+GitHub runs all tests, with SQLite and with MariaDB, for every pull request.
+
+## Releasing
+
+1. Increase `versionCode` and `versionName` in `app/build.gradle.kts`, describe the version in `CHANGELOG.md`, and
+   merge both into `main`.
+2. Push a tag with the same version:
+
+   ```bash
+   git tag v1.3 origin/main
+   ```
+
+   ```bash
+   git push origin v1.3
+   ```
+
+GitHub then runs all tests again and publishes a release with the signed app, the server files and the entry from the
+changelog. Nothing is published if the tag does not match the version, a test fails or the key is not the usual one.
+
+This needs two secrets, to be set once under *Settings → Secrets and variables → Actions*:
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | the output of `base64 voucherie.jks` |
+| `KEYSTORE_PROPERTIES` | the contents of `keystore.properties`, with `storeFile=voucherie.jks` |
+
+If you use a key of your own, also put the SHA-256 digest of its certificate into `.github/workflows/release.yml`.
+
 ## Code
 
 | Folder   | Contents |
