@@ -132,7 +132,7 @@ fun List<Coupon>.query(query: ListQuery, groupName: (vaultId: String) -> String?
 }
 
 private val accents = Regex("\\p{Mn}+")
-private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(accents, "").lowercase(Locale.ROOT)
+internal fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(accents, "").lowercase(Locale.ROOT)
 
 data class MergeResult(val data: CouponData, val conflict: Boolean)
 

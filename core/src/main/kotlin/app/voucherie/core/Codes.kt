@@ -35,7 +35,9 @@ enum class CodeFormat(internal val zxing: BarcodeFormat, val label: String, val 
     }
 }
 
-data class ScannedCode(val text: String, val format: CodeFormat)
+data class ScannedCode(val text: String, val format: CodeFormat) {
+    val isWebAddress get() = Regex("(https?://|www\\.).*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matches(text)
+}
 
 /** Black/white cells of a code, [height] is 1 for bar codes. */
 class CodeMatrix(val width: Int, val height: Int, private val cells: BooleanArray) {
@@ -88,7 +90,7 @@ object Codes {
     }
 
     /** True if drawing the code and scanning the drawing gives the same text back. */
-    private fun canRedraw(code: ScannedCode): Boolean {
+    fun canRedraw(code: ScannedCode): Boolean {
         val matrix = draw(code.text, code.format) ?: return false
         val scale = 4
         val quiet = 12

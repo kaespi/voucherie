@@ -50,8 +50,9 @@ fun App(model: MainViewModel) {
         } else if (state.loaded) {
             BackHandler(enabled = model.stack.size > 1) { model.back() }
             val screen = model.stack.last()
-            // Keeps scroll positions while other screens are on top.
-            rememberSaveableStateHolder().SaveableStateProvider(screen.toString()) {
+            // Keeps scroll positions while other screens are on top. A new form, however, starts at its beginning.
+            val key = if (screen == Screen.Edit) "Edit ${System.identityHashCode(model.form)}" else screen.toString()
+            rememberSaveableStateHolder().SaveableStateProvider(key) {
                 when (screen) {
                     Screen.CouponList -> ListScreen(model, state)
                     is Screen.Detail -> CouponOrBack(model, screen.id, state) { DetailScreen(model, state, it) }

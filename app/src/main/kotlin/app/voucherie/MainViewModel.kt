@@ -68,6 +68,34 @@ class EditForm(coupon: Coupon?, defaultCurrency: String, defaultFolder: String, 
     var rawPicture by mutableStateOf<Bitmap?>(null)
     var takingPhoto by mutableStateOf(false)
 
+    /** Photographing the whole coupon, to have the form filled in. */
+    var scanning by mutableStateOf(false)
+    var reading by mutableStateOf(false)
+    var scanned by mutableStateOf<ScannedCoupon?>(null)
+        private set
+
+    /** Takes over what was read from a picture. Only empty fields and values from an earlier picture are replaced, never what the user has entered. */
+    fun fill(coupon: ScannedCoupon) {
+        val new = coupon.draft
+        val old = scanned?.draft
+        if (title.isBlank() || title == old?.title) title = new.title
+        if (description.isBlank() || description == old?.description) description = new.description
+        if (expires == null || expires == old?.expires) expires = new.expires
+        if (amount.isBlank() || amount == old?.amount) {
+            amount = new.amount.orEmpty()
+            new.currency?.let { currency = it }
+        }
+        if (code.isBlank() || code == old?.code) {
+            code = new.code
+            codeFormat = new.codeFormat
+        }
+        if (!keepImage && newImage === scanned?.image) newImage = coupon.image
+        scanned = coupon
+    }
+
+    /** The code was recognised as text, where a Q is easily mistaken for an O. Bar and QR codes do not have that problem. */
+    val codeUncertain get() = codeFormat == null && code.isNotBlank() && code == scanned?.draft?.code
+
     val amountValid get() = amount.isBlank() || Amounts.parse(amount) != null
     val codeValid get() = code.isBlank() || codeFormat?.let { Codes.draw(code.trim(), it) != null } ?: true
     val valid get() = title.isNotBlank() && amountValid && codeValid
@@ -131,9 +159,10 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
             Screen.CouponList -> return
             Screen.Edit -> {
                 val form = form
-                if (form?.rawPicture != null || form?.takingPhoto == true) {
+                if (form?.rawPicture != null || form?.takingPhoto == true || form?.scanning == true) {
                     form.rawPicture = null
                     form.takingPhoto = false
+                    form.scanning = false
                     return
                 }
                 this.form = null
@@ -223,6 +252,24 @@ class MainViewModel(private val app: VoucherieApp) : ViewModel() {
         run {
             val picture = withContext(Dispatchers.IO) { Pictures.load(app, uri) }
             if (picture != null) form.rawPicture = picture else message(R.string.error_picture)
+        }
+    }
+
+    fun scanCoupon(uri: Uri) = scanCoupon { withContext(Dispatchers.IO) { Pictures.load(app, uri) } }
+    fun scanCoupon(photo: Bitmap) = scanCoupon { photo }
+
+    /** Reads the whole coupon on the phone itself and fills in the form. */
+    private fun scanCoupon(load: suspend () -> Bitmap?) {
+        val form = form ?: return
+        form.scanning = false
+        run(wait = true) {
+            form.reading = true
+            try {
+                val picture = load() ?: return@run message(R.string.error_picture)
+                form.fill(app.scanner.scan(picture, state.value.coupons.map { it.data.title }.distinct()))
+            } finally {
+                form.reading = false
+            }
         }
     }
 

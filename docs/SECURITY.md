@@ -51,6 +51,8 @@ The confirmed key is remembered, and a later change is refused.
 - Screenshots, screen recording and the preview among recent apps are blocked.
 - Android's cloud backup and device transfer are switched off for the app.
 - Photos are taken inside the app and never reach the gallery. Metadata such as the location is removed.
+- Coupons are read by neural networks inside the app (Google ML Kit). Pictures and texts are not sent anywhere, and it works
+  in flight mode. The usage statistics that ML Kit would report to Google are removed from the app.
 - The app lock guards the user interface. It does not take part in the encryption, because reminders have to
   be able to read expiration dates while the phone is in your pocket.
 

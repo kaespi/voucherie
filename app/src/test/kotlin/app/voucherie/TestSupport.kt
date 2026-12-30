@@ -8,15 +8,26 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.work.Configuration
 import app.voucherie.core.Crypto
 import app.voucherie.core.DeviceKey
+import app.voucherie.core.ScannedCode
+import app.voucherie.core.TextLine
 import java.io.File
 
-/** The real app, except that the Android Keystore (missing in the test environment) is replaced. */
+/** The real app, except that the Android Keystore and ML Kit (missing in the test environment) are replaced. */
 class TestApp : VoucherieApp(), Configuration.Provider {
     override val workManagerConfiguration = Configuration.Builder().build()
 
     override fun onCreate() {
         super.onCreate()
         settings.appLock = false // Robolectric claims to have a fingerprint sensor; the lock has its own test
+    }
+
+    /** What "is" on the next picture. */
+    var texts = listOf<TextLine>()
+    var codes = listOf<ScannedCode>()
+
+    override fun createPictureReader() = object : PictureReader {
+        override suspend fun texts(picture: Bitmap) = texts
+        override suspend fun codes(picture: Bitmap) = codes
     }
 
     override fun createDeviceKey() = object : DeviceKey {

@@ -41,6 +41,8 @@ import app.voucherie.core.CodeFormat
 import app.voucherie.core.Codes
 import app.voucherie.core.CouponData
 import app.voucherie.core.MAX_DOCUMENT_BYTES
+import app.voucherie.core.ScannedCode
+import app.voucherie.core.TextLine
 import app.voucherie.ui.Grab
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -321,6 +323,51 @@ class AppTest {
         waitFor("Show at checkout")
         ui.onNodeWithText("terms.docx").assertDoesNotExist()
         assertEquals(null, repository.state.value.coupons.single().data.document)
+    }
+
+    @Test
+    fun `the form is filled in from a picture, and what the user typed is kept`() {
+        val app = RuntimeEnvironment.getApplication() as TestApp
+        fun show(vararg texts: String, code: ScannedCode? = null) {
+            app.texts = texts.mapIndexed { i, text -> TextLine(text, 50f, i * 60f, 400f, i * 60f + if (i == 0) 50 else 25) }
+            app.codes = listOfNotNull(code)
+            // As the camera screen does it, because Robolectric has neither a camera nor a gallery.
+            ui.runOnUiThread { model.scanCoupon(Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)) }
+            waitUntilDone()
+        }
+        val lastDay = today.plusDays(200)
+
+        tapIcon("Add coupon")
+        ui.screenshot("19-scan-offer")
+        ui.onNodeWithText("What is it for?").performScrollTo().performTextInput("From Grandma")
+        show("Hotel Post", "Brunch for two", "Valid until 2020-13-45", "Code: HP-77O1")
+        waitFor("Please check everything")
+        waitFor("character by character")
+        assertEquals("Hotel Post" to null, model.form!!.run { title to expires })
+
+        // The first picture was blurred, so what it gave is replaced, but not what was typed.
+        show("Hotel Post Bern", "Brunch for two", "Valid until $lastDay", "EUR 80.00", code = ScannedCode("7612345678900", CodeFormat.EAN_13))
+        ui.onNodeWithText("Hotel Post Bern").performScrollTo()
+        ui.screenshot("20-scan-filled")
+        model.form!!.run {
+            assertEquals(listOf("Hotel Post Bern", "From Grandma", lastDay, "80.00", "EUR"), listOf(title, description, expires, amount, currency))
+            assertEquals("7612345678900" to CodeFormat.EAN_13, code to codeFormat)
+        }
+        ui.onNodeWithText("Hotel Post Bern").performTextReplacement("Hotel Bern")
+        ui.onNodeWithText("Folder (optional)").performScrollTo()
+        tap("Save")
+        waitFor("Show at checkout")
+        val saved = repository.state.value.coupons.single()
+        assertEquals("Hotel Bern" to lastDay.toString(), saved.data.title to saved.data.expires)
+        assertTrue("the picture is kept", runBlocking { repository.image(saved.id) } != null)
+
+        // Nothing readable: the form says so and stays as it is.
+        tapIcon("Back")
+        tapIcon("Add coupon")
+        ui.onNodeWithText("Scan coupon").assertIsDisplayed() // the new form does not start where the last one was left
+        show("")
+        waitFor("Nothing could be read")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
     }
 
     @Test

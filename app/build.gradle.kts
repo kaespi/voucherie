@@ -19,8 +19,10 @@ android {
         applicationId = "app.voucherie"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+        // The recognition of texts and codes is large, and phones with other processors are practically extinct.
+        ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a")
     }
     signingConfigs {
         if (!keystore.isEmpty) {
@@ -33,6 +35,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            ndk.abiFilters += "x86_64" // for the emulator
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -74,6 +79,8 @@ dependencies {
     implementation(libs.biometric)
     // Biometric brings a version from 2020 that crashes when a photo is picked or a permission requested.
     implementation(libs.fragment)
+    implementation(libs.text.recognition)
+    implementation(libs.barcode.scanning)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))
