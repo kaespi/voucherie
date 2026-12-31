@@ -41,8 +41,29 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 
 - Individual tests are selected with `--tests '*RepositoryTest'`.
 - Screenshots are written by the UI tests if `SCREENSHOT_DIR` is set.
-- After server changes, `RepositoryTest` is also to be run against MySQL/MariaDB (see [README](README.md#tests)).
+- After server changes, `RepositoryTest` and `CompatibilityTest` are also to be run against MySQL/MariaDB (see [README](README.md#tests)).
   **The Voucherie tables in that database are dropped.**
+
+## Preservation of data
+
+**All data of users must remain accessible at all times.** Updates of the app and of the server may translate data, but must
+never destroy, invalidate or hide them. This applies to every change:
+
+- Everything ever written by a released version must remain readable: coupons, pictures, documents, accounts, settings and the
+  server database. Fields, tables, setting names, file locations, context strings and the Keystore alias must therefore not be
+  renamed, removed or given another meaning. New fields need a default value.
+- Migrations only add or translate. They must be complete or without effect (transaction), repeatable, and tolerate being skipped
+  over several versions. The old form is removed at the earliest once the new one has been written and read back.
+- `config.php` of existing servers must continue to work. New settings must be optional or be reported clearly.
+- App and server are updated independently and in any order. Each must work with the previous version of the other, and
+  phones with different versions share the same coupons.
+- What is not understood must be kept: unknown fields of a coupon (`CouponData.unknown`), unreadable coupons
+  (`Repository.unreadable`) and their files, and a database of a newer server (`database_newer`).
+- Data must never be deleted as a reaction to an error. Only the user may decide on this, after a warning. Files are deleted
+  only after the transaction has been completed.
+- `CompatibilityTest` reads data written by released versions (`core/src/test/resources/compatibility`). These files must never
+  be changed or removed. If anything is stored in a new way, those of the new version are added before its release, as described there.
+- If a requirement cannot be met without loss of data, the user is to be asked before anything is implemented.
 
 ## Security rules
 
@@ -84,8 +105,10 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
   `MainViewModel.errorText`.
 - **Schema changes:** the server database is upgraded in `Db.php` (`SCHEMA_VERSION`); upgrades must tolerate simultaneous
   requests. No migration exists yet in `SqliteStore`.
-- **Format changes:** unknown coupon fields are dropped when a coupon is edited by an older app version. The measures taken
-  for `document` (`update_app` in `Api.php`, `@EncodeDefault` in `Coupon.kt`) serve as an example.
+- **Format changes:** unknown coupon fields are dropped when a coupon is edited by app version 1.4 or older; later versions keep
+  them. The measures taken for `document` (`update_app` in `Api.php`, `@EncodeDefault` in `Coupon.kt`) serve as an example.
+- **Language:** up to Android 12, the chosen language applies to the activity only. Texts shown elsewhere, such as in
+  notifications, are to be obtained with `context.localized()` (`Language.kt`).
 - **`androidx.fragment`:** the explicit dependency must be retained. The version supplied by `biometric` causes crashes
   when pictures are chosen or permissions are requested.
 - **App lock:** the current screen is replaced when the app locks. Work that must continue is to be started with
@@ -100,7 +123,9 @@ JDK 17+, the Android SDK (platform 36), and `php` with `pdo_sqlite` and `openssl
 
 - Kotlin official code style; comments explain reasons rather than mechanics.
 - The addresses of `docs/privacy.md` and `docs/delete-account.md` are stated in the app and must not change.
-- Texts shown to users are kept in `strings.xml` and written in plain English.
+- Texts shown to users are kept in `strings.xml` and written in plain English. Every text is also translated in `values-de`
+  (informal "du"); those containing "ß" are repeated with "ss" in `values-de-rCH`. For a further language, `values-…`,
+  `locales_config.xml` and `Language.AVAILABLE` are to be extended. Texts of the server are given in both languages (`inLanguage`).
 - Commits are authored by the GitHub user who is logged in (`gh api user`), not by the coding agent; co-author entries are
   permitted. The e-mail address is taken from that user's latest commit in this repository, otherwise from the GitHub
   profile, otherwise `<id>+<login>@users.noreply.github.com` is used.

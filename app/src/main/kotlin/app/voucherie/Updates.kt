@@ -58,7 +58,7 @@ class Updates(private val context: Context, private val settings: Settings, priv
     val canInstallSilently get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && context.packageManager.canRequestPackageInstalls()
 
     fun createChannel() {
-        val channel = NotificationChannel(CHANNEL, context.getString(R.string.channel_updates), NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, context.localized().getString(R.string.channel_updates), NotificationManager.IMPORTANCE_LOW)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -156,7 +156,7 @@ class Updates(private val context: Context, private val settings: Settings, priv
         )
         val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification)
             .setColor(context.getColor(R.color.ic_launcher_background))
-            .setContentTitle(context.getString(R.string.update_available, release.version)).setContentText(context.getString(R.string.update_tap))
+            .setContentTitle(context.localized().getString(R.string.update_available, release.version)).setContentText(context.localized().getString(R.string.update_tap))
             .setContentIntent(open).setAutoCancel(true).build()
         NotificationManagerCompat.from(context).notify("update", 1, notification)
         settings.notifiedUpdate = release.version

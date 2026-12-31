@@ -19,8 +19,8 @@ android {
         applicationId = "app.voucherie"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4"
+        versionCode = 7
+        versionName = "1.5"
         // The recognition of texts and codes is large, and phones with other processors are practically extinct.
         ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a")
     }
@@ -49,6 +49,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // The language can be changed in the app, so all of them have to be there.
+    bundle.language.enableSplit = false
     buildFeatures.compose = true
     packaging.resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/pqc/**")
     testOptions.unitTests {

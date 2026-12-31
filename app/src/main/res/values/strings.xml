@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Voucherie</string>
+    <string name="app_name" translatable="false">Voucherie</string>
 
     <!-- General -->
     <string name="back">Back</string>
@@ -48,6 +48,13 @@
     <string name="rename_folder">Rename folder</string>
     <string name="delete_folder">Delete folder</string>
     <string name="delete_folder_text">The folder “%1$s” is removed. The coupons in it are kept.</string>
+    <string name="compact_list">Compact list</string>
+    <string name="switched_on">On</string>
+    <string name="short_expired">Expired</string>
+    <string name="short_today">Today</string>
+    <string name="short_tomorrow">Tomorrow</string>
+    <string name="short_days">%1$d days</string>
+    <string name="unreadable_banner">Coupons that this version of the app cannot read: %1$d. They are kept, and appear once the app has been updated.</string>
     <string name="empty_title">No coupons yet</string>
     <string name="empty_text">Add the first one: take a photo of its code, and Voucherie reminds you before it expires.</string>
     <string name="nothing_found">Nothing found</string>
@@ -106,6 +113,8 @@
     <string name="field_description">What is it for?</string>
     <string name="field_amount">Amount (optional)</string>
     <string name="amount_invalid">Not a valid amount</string>
+    <string name="percentage_invalid">Whole number from 1 to 100</string>
+    <string name="percent">Percent</string>
     <string name="field_currency">Currency</string>
     <string name="field_expires">Valid until (optional)</string>
     <string name="no_expiry">No expiration date</string>
@@ -163,6 +172,11 @@
     <string name="remove_reminder">Remove reminder</string>
     <string name="days_before_expiry">Days before expiration</string>
     <string name="reminder_time">At %1$s</string>
+
+    <!-- Display -->
+    <string name="section_display">Display</string>
+    <string name="language">Language</string>
+    <string name="language_of_phone">Same as the phone</string>
 
     <!-- Security -->
     <string name="section_security">Security</string>
@@ -294,6 +308,8 @@
     <string name="error_document">This file cannot be read.</string>
     <string name="error_document_too_large">This file is too large. Documents can have up to 5 MB.</string>
     <string name="error_server_outdated">This does not work until the server has been updated. Your changes are safe on this phone.</string>
+    <string name="error_unreadable">Some coupons on this phone cannot be read by this version of the app and would be lost. Please update the app first.</string>
+    <string name="error_database_newer">The server has older files than its database. The person who runs it has to upload the latest version. Your changes are safe on this phone.</string>
     <string name="error_picture">This picture cannot be opened.</string>
     <string name="error_unknown">Something went wrong.</string>
 </resources>

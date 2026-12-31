@@ -5,7 +5,11 @@ defined('VOUCHERIE') or exit;
 /** Thin PDO wrapper that hides the few differences between MySQL/MariaDB and SQLite. */
 final class Db
 {
-    private const SCHEMA_VERSION = '3';
+    /**
+     * To be increased with every change of the tables, together with a step in ensureSchema().
+     * Steps only add things or translate data. They never drop tables or columns with data, and can be repeated.
+     */
+    private const SCHEMA_VERSION = 3;
 
     private function __construct(private PDO $pdo, private bool $sqlite)
     {
@@ -79,8 +83,12 @@ final class Db
         } catch (PDOException) {
             $version = null; // first request on an empty database: create the tables below
         }
-        if ($version === self::SCHEMA_VERSION) {
+        if ($version !== null && (int)$version === self::SCHEMA_VERSION) {
             return;
+        }
+        if ($version !== null && (int)$version > self::SCHEMA_VERSION) {
+            // Older files were uploaded over newer ones. Going on could damage what they do not know about.
+            throw new ApiError(503, 'database_newer');
         }
         $id = $this->sqlite ? 'TEXT' : 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin';
         $blob = $this->sqlite ? 'TEXT' : 'MEDIUMTEXT CHARACTER SET ascii COLLATE ascii_bin';
@@ -102,7 +110,7 @@ final class Db
             }
             $this->pdo->exec("CREATE TABLE IF NOT EXISTS $emails$end");
             $this->pdo->exec("CREATE TABLE IF NOT EXISTS $links$end");
-            $this->run('UPDATE meta SET v = ? WHERE k = ?', [self::SCHEMA_VERSION, 'schema']);
+            $this->run('UPDATE meta SET v = ? WHERE k = ?', [(string)self::SCHEMA_VERSION, 'schema']);
             return;
         }
         $tables = [
@@ -134,7 +142,7 @@ final class Db
         }
         try {
             $this->run('INSERT INTO meta (k, v) VALUES (?, ?)', ['secret', bin2hex(random_bytes(32))]);
-            $this->run('INSERT INTO meta (k, v) VALUES (?, ?)', ['schema', self::SCHEMA_VERSION]);
+            $this->run('INSERT INTO meta (k, v) VALUES (?, ?)', ['schema', (string)self::SCHEMA_VERSION]);
         } catch (PDOException $e) {
             if (!$this->isDuplicate($e)) { // duplicate: another first request got here before us
                 throw $e;

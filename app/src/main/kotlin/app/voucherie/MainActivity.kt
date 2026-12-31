@@ -23,8 +23,17 @@ import app.voucherie.ui.VoucherieTheme
 class MainActivity : FragmentActivity() {
     private val model: MainViewModel by viewModels { viewModelFactory { initializer { MainViewModel(voucherie) } } }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Language.override(newBase)?.let(::applyOverrideConfiguration)
+        Language.applyDefault(newBase) // Android resets it when the phone's configuration changes
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Again, because their names depend on the language
+        voucherie.reminders.createChannel()
+        voucherie.updates.createChannel()
         enableEdgeToEdge()
         // No screenshots, no screen recording, and no readable preview in the list of recent apps.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)

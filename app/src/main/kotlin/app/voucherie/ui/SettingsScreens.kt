@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.voucherie.AccountMode
+import app.voucherie.Language
 import app.voucherie.MainActivity
 import app.voucherie.MainViewModel
 import app.voucherie.R
@@ -60,10 +62,13 @@ import app.voucherie.core.ReminderSettings
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(model: MainViewModel, state: AppState) {
     Page(str(R.string.settings), model::back, busy = model.busy) {
+        DisplaySection(model)
+        HorizontalDivider()
         ReminderSection(model)
         HorizontalDivider()
         SecuritySection(model)
@@ -74,11 +79,24 @@ fun SettingsScreen(model: MainViewModel, state: AppState) {
             Text(str(R.string.no_account_text))
             AccountButtons(model)
         } else {
-            AccountSection(model, account, unsent = state.coupons.count { it.pending })
+            AccountSection(model, account, unsent = state.unsent)
         }
         HorizontalDivider()
         AboutSection(model)
     }
+}
+
+@Composable
+private fun DisplaySection(model: MainViewModel) {
+    val activity = LocalActivity.current ?: return
+    val chosen = remember { Language.chosen(activity) }
+    fun name(language: String) = Locale(language).let { it.getDisplayLanguage(it) } // each in its own language
+    SectionTitle(str(R.string.section_display))
+    Choice(
+        str(R.string.language), chosen?.let(::name) ?: str(R.string.language_of_phone),
+        listOf<Pair<String?, String>>(null to str(R.string.language_of_phone)) + Language.AVAILABLE.map { it to name(it) },
+    ) { if (it != chosen) Language.choose(activity, it) }
+    SwitchRow(str(R.string.compact_list), model.compact, onChange = model::showCompact)
 }
 
 @Composable

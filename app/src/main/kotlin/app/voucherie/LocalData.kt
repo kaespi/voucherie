@@ -21,7 +21,6 @@ import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.time.LocalTime
 import java.util.Currency
-import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -40,6 +39,7 @@ class SqliteStore(context: Context) :
         db.execSQL("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     }
 
+    /** For future versions: only add things or translate data, never drop a table. Android runs this in a transaction. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
     override fun loadItems(): List<ItemRecord> = readableDatabase.rawQuery("SELECT record FROM items", null).use { cursor ->
@@ -117,6 +117,7 @@ class KeystoreKey : DeviceKey {
     }
 
     private companion object {
+        /** Must never change: everything on the phone would become unreadable. */
         const val ALIAS = "voucherie-device-key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val NONCE_SIZE = 12
@@ -124,7 +125,8 @@ class KeystoreKey : DeviceKey {
 }
 
 /** Preferences of this phone. Nothing in here is confidential. */
-class Settings(context: Context) {
+/** The names and meanings of the values must not change, or users lose their settings with an update. */
+class Settings(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var reminders: ReminderSettings
@@ -155,9 +157,19 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("sortDescending", false)
         set(value) = prefs.edit { putBoolean("sortDescending", value) }
 
+    /** Only used up to Android 12, see [Language]. */
+    var language: String?
+        get() = prefs.getString("language", null)
+        set(value) = prefs.edit { putString("language", value) }
+
+    var compactList: Boolean
+        get() = prefs.getBoolean("compactList", false)
+        set(value) = prefs.edit { putBoolean("compactList", value) }
+
+    /** The one used last, at first that of the country. */
     var currency: String
         get() = prefs.getString("currency", null)
-            ?: runCatching { Currency.getInstance(Locale.getDefault()).currencyCode }.getOrDefault("CHF")
+            ?: runCatching { Currency.getInstance(Language.ofPhone(context)).currencyCode }.getOrDefault("CHF")
         set(value) = prefs.edit { putString("currency", value) }
 
     var askedForNotifications: Boolean

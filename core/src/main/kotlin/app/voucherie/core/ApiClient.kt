@@ -12,6 +12,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.Locale
 
 /** The server answered with an error. [code] is one of the identifiers in server/lib/Api.php. */
 class ApiException(val status: Int, val code: String, val body: JsonObject = JsonObject(emptyMap())) : IOException("$status $code")
@@ -77,6 +78,7 @@ internal class ApiClient(private val baseUrl: String, private val token: String?
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "Voucherie")
+            connection.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag()) // for the e-mails
             token?.let { connection.setRequestProperty("X-Auth-Token", it) }
             val bytes = buildJsonObject(body).toString().toByteArray()
             connection.setFixedLengthStreamingMode(bytes.size)

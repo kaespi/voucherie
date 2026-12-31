@@ -140,7 +140,7 @@ fun DetailScreen(model: MainViewModel, state: AppState, coupon: Coupon) {
         if (group != null && coupon.updatedBy != null) {
             Text(str(R.string.changed_by, coupon.updatedBy!!), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (data.amountValue != null) FilledTonalButton({ dialog = "redeem" }, Modifier.fillMaxWidth()) { Text(str(R.string.redeem_part)) }
+        if (data.amountValue != null && !data.isPercentage) FilledTonalButton({ dialog = "redeem" }, Modifier.fillMaxWidth()) { Text(str(R.string.redeem_part)) }
         OutlinedButton({ dialog = "delete" }, Modifier.fillMaxWidth()) { Text(str(R.string.redeemed_delete)) }
     }
 

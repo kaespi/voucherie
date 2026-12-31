@@ -4,6 +4,8 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -60,16 +63,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.voucherie.AccountMode
 import app.voucherie.MainViewModel
 import app.voucherie.R
 import app.voucherie.Screen
-import app.voucherie.core.Amounts
 import app.voucherie.core.AppState
 import app.voucherie.core.Coupon
 import app.voucherie.core.SearchScope
@@ -102,7 +108,7 @@ fun ListScreen(model: MainViewModel, state: AppState) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (model.compact) 3.dp else 10.dp),
             ) {
                 if (update != null) item { UpdateHint(model, update.version) }
                 if (state.invites.isNotEmpty()) item {
@@ -115,7 +121,7 @@ fun ListScreen(model: MainViewModel, state: AppState) {
                         TextButton({ model.open(Screen.Account(AccountMode.SIGN_IN)) }) { Text(str(R.string.sign_in)) }
                     }
                 } else if (state.syncError != null) item {
-                    val waiting = state.coupons.count { it.pending }
+                    val waiting = state.unsent
                     Hint(
                         str(MainViewModel.errorText(state.syncError!!)) + if (waiting > 0) " " + str(R.string.waiting_upload, waiting) else "",
                         icon = { Icon(Icons.Outlined.CloudOff, null) },
@@ -126,7 +132,11 @@ fun ListScreen(model: MainViewModel, state: AppState) {
                         TextButton({ model.open(Screen.Settings) }) { Text(str(R.string.view)) }
                     }
                 }
-                items(coupons, key = { it.id }) { CouponCard(it, state.groupName(it.vaultId)) { model.open(Screen.Detail(it.id)) } }
+                if (state.unreadable > 0) item { Hint(str(R.string.unreadable_banner, state.unreadable)) }
+                items(coupons, key = { it.id }) {
+                    val open = { model.open(Screen.Detail(it.id)) }
+                    if (model.compact) CouponRow(it, open) else CouponCard(it, state.groupName(it.vaultId), open)
+                }
                 if (coupons.isEmpty()) item { EmptyList(filtered = state.coupons.isNotEmpty()) }
             }
         }
@@ -228,6 +238,10 @@ private fun MainMenu(model: MainViewModel, folder: String?, onFolderAction: (Str
                 entry(R.string.delete_folder) { onFolderAction("delete") }
                 HorizontalDivider()
             }
+            DropdownMenuItem(
+                { Text(str(R.string.compact_list)) }, { open = false; model.showCompact(!model.compact) },
+                trailingIcon = { if (model.compact) Icon(Icons.Default.Check, str(R.string.switched_on)) },
+            )
             entry(R.string.groups) { model.open(Screen.Groups) }
             entry(R.string.settings) { model.open(Screen.Settings) }
         }
@@ -259,8 +273,8 @@ private fun CouponCard(coupon: Coupon, groupName: String?, onClick: () -> Unit) 
             Column(Modifier.width(stub).padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val amount = data.amountValue
                 if (amount != null) {
-                    Text(amount.toPlainString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (expired) muted else MaterialTheme.colorScheme.primary, maxLines = 1)
-                    data.currency?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = muted) }
+                    Text(if (data.isPercentage) data.amountText!! else amount.toPlainString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (expired) muted else MaterialTheme.colorScheme.primary, maxLines = 1)
+                    data.currency?.takeIf { !data.isPercentage }?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = muted) }
                 } else if (data.code.isNotEmpty() || data.imageId != null) {
                     Icon(Icons.Outlined.QrCode2, null, tint = MaterialTheme.colorScheme.outlineVariant)
                 } else if (data.document != null) {
@@ -271,22 +285,65 @@ private fun CouponCard(coupon: Coupon, groupName: String?, onClick: () -> Unit) 
     }
 }
 
+/** One line per coupon: name, validity and amount in columns. */
+@Composable
+private fun CouponRow(coupon: Coupon, onClick: () -> Unit) {
+    val data = coupon.data
+    val expired = data.expiryDate?.let { daysUntil(it) < 0 } == true
+    // In sp, so that the columns grow with the size of the text that the user has chosen.
+    val (dateWidth, amountWidth) = with(LocalDensity.current) { 74.sp.toDp() to 92.sp.toDp() }
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        Text(
+            data.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (expired) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
+        Box(Modifier.width(dateWidth), Alignment.CenterEnd) { data.expiryDate?.let { ShortExpiryText(it) } }
+        Text(
+            data.amountText.orEmpty(), Modifier.width(amountWidth), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
+            maxLines = 1, color = if (expired) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun ShortExpiryText(date: LocalDate) {
+    val days = daysUntil(date)
+    val text = when {
+        days < 0 -> str(R.string.short_expired)
+        days == 0L -> str(R.string.short_today)
+        days == 1L -> str(R.string.short_tomorrow)
+        days <= 14 -> str(R.string.short_days, days)
+        else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT))
+    }
+    Text(text, color = expiryColor(days), style = MaterialTheme.typography.bodyMedium, fontWeight = if (days <= 14) FontWeight.Medium else null, maxLines = 1)
+}
+
+@Composable
+private fun expiryColor(days: Long) = when {
+    days <= 2 -> MaterialTheme.colorScheme.error
+    days <= 14 -> MaterialTheme.colorScheme.tertiary
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
 @Composable
 fun ExpiryText(date: LocalDate, modifier: Modifier = Modifier) {
     val days = daysUntil(date)
     val formatted = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-    val (text, color) = when {
-        days < 0 -> str(R.string.expired_on, formatted) to MaterialTheme.colorScheme.error
-        days == 0L -> str(R.string.expires_today) to MaterialTheme.colorScheme.error
-        days == 1L -> str(R.string.expires_tomorrow) to MaterialTheme.colorScheme.error
-        days <= 2 -> str(R.string.expires_in, days, formatted) to MaterialTheme.colorScheme.error
-        days <= 14 -> str(R.string.expires_in, days, formatted) to MaterialTheme.colorScheme.tertiary
-        else -> str(R.string.valid_until, formatted) to MaterialTheme.colorScheme.onSurfaceVariant
+    val text = when {
+        days < 0 -> str(R.string.expired_on, formatted)
+        days == 0L -> str(R.string.expires_today)
+        days == 1L -> str(R.string.expires_tomorrow)
+        days <= 14 -> str(R.string.expires_in, days, formatted)
+        else -> str(R.string.valid_until, formatted)
     }
-    Text(text, modifier, color = color, style = MaterialTheme.typography.bodyMedium, fontWeight = if (days <= 14) FontWeight.Medium else null)
+    Text(text, modifier, color = expiryColor(days), style = MaterialTheme.typography.bodyMedium, fontWeight = if (days <= 14) FontWeight.Medium else null)
 }
 
-fun Coupon.amountText(): String? = data.amountValue?.let { Amounts.format(it, data.currency) }
+fun Coupon.amountText(): String? = data.amountText
 
 /** Asks for the notification permission once there is something to remind of, not at the first start. */
 @Composable
